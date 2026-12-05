@@ -1,4 +1,12 @@
+import type {
+  PromotionProgram,
+  PromotionDetail,
+  PromotionPayload,
+  PromotionOption,
+  PromotionQuery,
+} from "@/types/adminPromotion";
 import type { Role, User } from "./user";
+import type { CustomerImportResult } from "./customerImport";
 import type { Category } from "./category";
 import type { Product } from "./product";
 import type { Cart } from "./cart";
@@ -7,10 +15,8 @@ import type {
   AppliedPromotion,
   AvailablePromotion,
   CalculateDiscountResponse,
-  CustomerVoucher,
-  OrderPromotion,
-  ProductPromotion,
   Promotion,
+  PromotionChoices,
 } from "./promotion";
 import type { Review, ReviewStats } from "./review";
 import type { BlogCategory } from "./blogCategory";
@@ -160,6 +166,7 @@ export interface CollectibleVoucher {
 }
 
 export interface PromotionState {
+  promotionChoices: PromotionChoices;
   availablePromotions: {
     orderPromotions: AvailablePromotion[];
     customerVouchers: AvailablePromotion[];
@@ -172,6 +179,11 @@ export interface PromotionState {
   getAvailablePromotions: () => Promise<void>;
   getCollectibleVouchers: () => Promise<void>;
   collectVoucher: (promotionId: string) => Promise<void>;
+  syncCheckoutPromotions: (
+    orderValue: number,
+    choices?: PromotionChoices,
+    available?: PromotionState["availablePromotions"],
+  ) => Promise<void>;
   applyPromotion: (code: string, orderValue: number) => Promise<void>;
   applyPromotionById: (
     selectedPromo: AvailablePromotion,
@@ -518,120 +530,6 @@ export interface AdminPromotionStore {
   deleteItem: (promotionId: string) => Promise<void>;
 }
 
-export interface AdminOrderPromotionStore {
-  orderPromotions: OrderPromotion[];
-  currentOrderPromotion: OrderPromotion | null;
-  loading: boolean;
-  totalPages: number;
-
-  fetchOrderPromotions: (
-    keyword?: string,
-    status?: string,
-    page?: number,
-    limit?: number,
-  ) => Promise<void>;
-  getDetail: (orderPromotionId: string) => Promise<void>;
-  create: (data: {
-    title: string;
-    code: string;
-    discountType: "percentage" | "fixed";
-    discountValue: number;
-    maxDiscountAmount?: number | null;
-    usageLimit?: number | null;
-    startDate: string;
-    endDate: string;
-    status?: "active" | "inactive";
-    minOrderValue: number;
-  }) => Promise<void>;
-  update: (
-    orderPromotionId: string,
-    data: Record<string, unknown>,
-  ) => Promise<void>;
-  changeStatus: (
-    orderPromotionId: string,
-    status: "active" | "inactive",
-  ) => Promise<void>;
-  changeMulti: (
-    ids: string[],
-    type: "active" | "inactive" | "delete-all",
-  ) => Promise<void>;
-  deleteItem: (orderPromotionId: string) => Promise<void>;
-}
-
-export interface AdminProductPromotionStore {
-  productPromotions: ProductPromotion[];
-  currentProductPromotion: ProductPromotion | null;
-  loading: boolean;
-  totalPages: number;
-
-  fetchProductPromotions: (
-    keyword?: string,
-    status?: string,
-    page?: number,
-    limit?: number,
-  ) => Promise<void>;
-  getDetail: (productPromotionId: string) => Promise<void>;
-  create: (data: {
-    title: string;
-    code: string;
-    discountType: "percentage" | "fixed";
-    discountValue: number;
-    maxDiscountAmount?: number | null;
-    usageLimit?: number | null;
-    startDate: string;
-    endDate: string;
-    status?: "active" | "inactive";
-    productIds: string[];
-  }) => Promise<void>;
-  update: (
-    productPromotionId: string,
-    data: Record<string, unknown>,
-  ) => Promise<void>;
-  changeStatus: (
-    productPromotionId: string,
-    status: "active" | "inactive",
-  ) => Promise<void>;
-  changeMulti: (
-    ids: string[],
-    type: "active" | "inactive" | "delete-all",
-  ) => Promise<void>;
-  deleteItem: (productPromotionId: string) => Promise<void>;
-}
-
-export interface AdminCustomerVoucherStore {
-  customerVouchers: CustomerVoucher[];
-  currentCustomerVoucher: {
-    promotionId: Promotion;
-    totalIssued: number;
-    totalUsed: number;
-  } | null;
-  issuedCustomerIds: string[];
-  loading: boolean;
-  totalPages: number;
-
-  fetchCustomerVouchers: (
-    keyword?: string,
-    status?: string,
-    page?: number,
-    limit?: number,
-  ) => Promise<void>;
-  getDetail: (promotionId: string) => Promise<void>;
-  create: (data: {
-    title: string;
-    code: string;
-    discountType: "percentage" | "fixed";
-    discountValue: number;
-    maxDiscountAmount?: number | null;
-    usageLimit?: number | null;
-    startDate: string;
-    endDate: string;
-    status?: "active" | "inactive";
-    customerIds: string[];
-  }) => Promise<void>;
-  issueVoucher: (promotionId: string, customerIds: string[]) => Promise<void>;
-  fetchIssuedCustomers: (promotionId: string) => Promise<void>;
-}
-
 export interface AdminStaffStore {
   staffs: User[];
   currentStaff: User | null;
@@ -678,6 +576,9 @@ export interface AdminCustomerStore {
   currentCustomer: User | null;
   loading: boolean;
   totalPages: number;
+  importing: boolean;
+  downloadImportTemplate: () => Promise<void>;
+  importCustomers: (file: File, mode: "preview" | "import") => Promise<CustomerImportResult>;
 
   fetchCustomers: (
     keyword?: string,
@@ -982,4 +883,33 @@ export interface AdminStatisticState {
     month?: string,
     customerYear?: number,
   ) => Promise<void>;
+}
+
+export interface AdminPromotionState {
+  promotions: PromotionProgram[];
+  totalPages: number;
+  totalItems: number;
+  loading: boolean;
+  saving: boolean;
+  fetchPromotions: (query: PromotionQuery) => Promise<void>;
+  getDetail: (promotionId: string) => Promise<PromotionDetail>;
+  savePromotion: (
+    payload: PromotionPayload,
+    promotionId?: string,
+  ) => Promise<void>;
+  changeStatus: (
+    promotionId: string,
+    status: "active" | "inactive",
+  ) => Promise<void>;
+  changeMulti: (
+    ids: string[],
+    type: "active" | "inactive" | "delete-all",
+  ) => Promise<void>;
+  deletePromotion: (promotionId: string) => Promise<void>;
+  issueVouchers: (promotionId: string, customerIds: string[]) => Promise<void>;
+  getOptions: (
+    kind: "products" | "customers",
+    keyword: string,
+    page: number,
+  ) => Promise<{ data: PromotionOption[]; totalPages: number }>;
 }

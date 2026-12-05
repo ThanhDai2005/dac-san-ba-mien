@@ -1,55 +1,37 @@
 import ProductPromotion from "../models/productPromotion.model.js";
+import Product from "../models/product.model.js";
 
-// Helper: tìm ProductPromotion đang active cho danh sách productIds
-export const getActiveProductPromotions = async (productIds) => {
-  const now = new Date();
-  const productPromotions = await ProductPromotion.find({
-    productIds: { $in: productIds },
-  })
-    .populate({
-      path: "promotionId",
-      match: {
-        deleted: false,
-        status: "active",
-        startDate: { $lte: now },
-        endDate: { $gte: now },
-      },
-    })
-    .lean();
-
-  // Build map: productId.toString() → promotion info
-  const promoMap = {};
-  for (const pp of productPromotions) {
-    if (!pp.promotionId) continue; // populate match lọc ra null nếu không hợp lệ
-    for (const pid of pp.productIds) {
-      const key = pid.toString();
-      if (productIds.map((id) => id.toString()).includes(key)) {
-        // Chỉ ghi nếu chưa có hoặc discount cao hơn
-        const existing = promoMap[key];
-        const promo = pp.promotionId;
-        if (!existing || promo.discountValue > existing.discountValue) {
-          promoMap[key] = {
-            _id: pp._id,
-            promotionId: promo._id,
-            title: promo.title,
-            code: promo.code,
-            discountType: promo.discountType,
-            discountValue: promo.discountValue,
-            maxDiscountAmount: promo.maxDiscountAmount,
-            endDate: promo.endDate,
-          };
-        }
-      }
-    }
-  }
-  return promoMap;
+export const discountFor = (amount, config) => {
+  let discount =
+    config.discountType === "percentage"
+      ? (amount * config.discountValue) / 100
+      : config.discountValue;
+  if (config.maxDiscountAmount != null)
+    discount = Math.min(discount, config.maxDiscountAmount);
+  return Math.min(amount, Math.max(0, Math.round(discount)));
 };
 
-// Helper: tính giá thực tế sau Flash Sale (nếu có)
-export const getEffectivePrice = async (productId, originalPrice) => {
+// Đọc chương trình cũ với mức giảm chung; lần lưu tiếp theo sẽ ghi items.
+export const getProductPromotionItems = (rule) => {
+  if (Array.isArray(rule.items)) return rule.items;
+  const config = rule.discountType ? rule : rule.promotionId;
+  return (rule.productIds || []).map((productId) => ({
+    productId,
+    discountType: config.discountType,
+    discountValue: config.discountValue,
+    maxDiscountAmount: config.maxDiscountAmount ?? null,
+  }));
+};
+
+// Compare actual VND savings, including caps, across all active programs.
+export const getActiveProductPromotions = async (productIds) => {
   const now = new Date();
-  const productPromo = await ProductPromotion.findOne({
-    productIds: productId,
+  const rules = await ProductPromotion.find({
+    $or: [
+      { "items.productId": { $in: productIds } },
+      { productIds: { $in: productIds } },
+    ],
+    deleted: false,
   })
     .populate({
       path: "promotionId",
@@ -60,22 +42,51 @@ export const getEffectivePrice = async (productId, originalPrice) => {
         endDate: { $gte: now },
       },
     })
+    .sort({ _id: 1 })
     .lean();
-
-  // Không có promotion active → giá gốc
-  if (!productPromo || !productPromo.promotionId) return originalPrice;
-
-  const promo = productPromo.promotionId;
-  let discount = 0;
-
-  if (promo.discountType === "percentage") {
-    discount = (originalPrice * promo.discountValue) / 100;
-    if (promo.maxDiscountAmount && discount > promo.maxDiscountAmount) {
-      discount = promo.maxDiscountAmount;
+  const products = await Product.find({
+    _id: { $in: productIds },
+    deleted: false,
+  })
+    .select("price")
+    .lean();
+  const prices = new Map(products.map((p) => [p._id.toString(), p.price]));
+  const result = {};
+  for (const rule of rules) {
+    const parent = rule.promotionId;
+    if (
+      !parent ||
+      (rule.usageLimit != null && rule.usedCount >= rule.usageLimit)
+    )
+      continue;
+    for (const config of getProductPromotionItems(rule)) {
+      const key = config.productId.toString(),
+        price = prices.get(key);
+      if (price == null) continue;
+      const discount = discountFor(price, config);
+      if (
+        discount <= 0 ||
+        (result[key] && result[key].discountAmount >= discount)
+      )
+        continue;
+      result[key] = {
+        _id: rule._id,
+        promotionId: parent._id,
+        title: parent.title,
+        code: parent.code,
+        discountType: config.discountType,
+        discountValue: config.discountValue,
+        maxDiscountAmount: config.maxDiscountAmount,
+        endDate: parent.endDate,
+        originalPrice: price,
+        discountedPrice: price - discount,
+        discountAmount: discount,
+      };
     }
-  } else {
-    discount = promo.discountValue;
   }
-
-  return Math.max(0, Math.round(originalPrice - discount));
+  return result;
+};
+export const getEffectivePrice = async (productId, originalPrice) => {
+  const map = await getActiveProductPromotions([productId]);
+  return map[productId.toString()]?.discountedPrice ?? originalPrice;
 };

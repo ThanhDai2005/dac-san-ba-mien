@@ -8,9 +8,7 @@ import categoryRoute from "./category.route.js";
 import productRoute from "./product.route.js";
 import orderRoute from "./order.route.js";
 import roleRoute from "./role.route.js";
-import orderPromotionRoute from "./orderPromotion.route.js";
-import productPromotionRoute from "./productPromotion.route.js";
-import customerVoucherRoute from "./customerVoucher.route.js";
+import promotionRoute from "./promotion.route.js";
 import blogRoute from "./blog.route.js";
 import uploadRoute from "./upload.route.js";
 import blogCategoryRoute from "./blogCategory.route.js";
@@ -41,11 +39,7 @@ export const adminV1Routes = (app) => {
 
   app.use(version + "/role", requireAuth, roleRoute);
 
-  app.use(version + "/order-promotions", requireAuth, orderPromotionRoute);
-
-  app.use(version + "/product-promotions", requireAuth, productPromotionRoute);
-
-  app.use(version + "/customer-vouchers", requireAuth, customerVoucherRoute);
+  app.use(version + "/promotions", requireAuth, promotionRoute);
 
   app.use(version + "/blog", requireAuth, blogRoute);
 

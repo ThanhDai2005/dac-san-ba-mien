@@ -392,6 +392,10 @@ const OrderManagement = () => {
               <h2 className="text-[18px] font-bold text-gray-900">
                 Danh sách đơn hàng
               </h2>
+              <p className="mt-1 text-xs text-gray-500">
+                Tổng trước giảm đã gồm phí giao hàng. Tiền sau giảm = Tổng trước
+                giảm − Tiền giảm.
+              </p>
             </div>
 
             <div className="w-full relative overflow-x-auto">
@@ -399,15 +403,16 @@ const OrderManagement = () => {
                 <thead className="text-xs text-gray-500 bg-gray-50 uppercase font-bold border-b border-gray-200">
                   <tr>
                     <th className="px-4 py-4 whitespace-nowrap">Mã đơn</th>
-                    <th className="px-4 py-4">Khách hàng</th>
+                    <th className="px-4 py-4 whitespace-nowrap">Ngày đặt</th>
                     {!panelOpen && <th className="px-4 py-4">Thanh toán</th>}
-                    <th className="px-4 py-4">Tổng tiền</th>
+                    <th scope="col" className="px-4 py-4 text-right whitespace-nowrap">Tổng trước giảm</th>
+                    <th scope="col" className="px-4 py-4 text-right whitespace-nowrap">Tiền giảm</th>
+                    <th scope="col" className="px-4 py-4 text-right whitespace-nowrap">Tiền sau giảm</th>
                     {!panelOpen && (
                       <th className="px-4 py-4 hidden lg:table-cell">
                         Người cập nhật
                       </th>
                     )}
-                    <th className="px-4 py-4 whitespace-nowrap">Ngày đặt</th>
                     <th className="px-4 py-4 text-center">Trạng thái</th>
                   </tr>
                 </thead>
@@ -421,10 +426,10 @@ const OrderManagement = () => {
                         <td className="px-6 py-4">
                           <div className="h-4 bg-gray-200 rounded w-32"></div>
                         </td>
-                        <td className="px-6 py-4">
+                        {!panelOpen && <td className="px-6 py-4">
                           <div className="h-6 bg-gray-200 rounded-md w-36"></div>
-                        </td>
-                        <td className="px-6 py-4">
+                        </td>}
+                        <td className="px-6 py-4 text-right">
                           <div className="h-4 bg-gray-200 rounded w-24"></div>
                         </td>
                         <td className="px-6 py-4">
@@ -433,9 +438,9 @@ const OrderManagement = () => {
                         <td className="px-6 py-4">
                           <div className="h-4 bg-gray-200 rounded w-28"></div>
                         </td>
-                        <td className="px-6 py-4 text-center">
-                          <div className="h-7 bg-gray-200 rounded-md w-full"></div>
-                        </td>
+                        {!panelOpen && <td className="px-6 py-4 hidden lg:table-cell">
+                          <div className="h-4 bg-gray-200 rounded w-28"></div>
+                        </td>}
                         <td className="px-6 py-4 text-center">
                           <div className="h-8 bg-gray-200 rounded-lg w-8 mx-auto"></div>
                         </td>
@@ -448,6 +453,9 @@ const OrderManagement = () => {
                       const isUpdating = updatingOrderId === order._id;
                       const isEndState = statusConfig.next.length === 0;
                       const isActive = drawerOrderId === order._id;
+                      const discountAmount = order.discountAmount ?? 0;
+                      // totalAmount đã gồm phí giao hàng và đã trừ giảm giá.
+                      const amountBeforeDiscount = order.totalAmount + discountAmount;
 
                       return (
                         <tr
@@ -463,9 +471,11 @@ const OrderManagement = () => {
                           <td className="px-4 py-3 font-mono text-[#b51c00] font-semibold whitespace-nowrap">
                             #{order._id.slice(-8).toUpperCase()}
                           </td>
-                          <td className="px-4 py-3 font-semibold text-gray-900">
-                            {order.shippingAddress?.recipient}
+
+                          <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
+                            {formatDate(order.createdAt)}
                           </td>
+
                           {!panelOpen && (
                             <td className="px-4 py-3">
                               {getPaymentBadge(
@@ -474,7 +484,13 @@ const OrderManagement = () => {
                               )}
                             </td>
                           )}
-                          <td className="px-4 py-3 font-bold text-gray-900 whitespace-nowrap">
+                          <td className="px-4 py-3 text-right tabular-nums text-gray-700 whitespace-nowrap">
+                            {amountBeforeDiscount.toLocaleString("vi-VN")}₫
+                          </td>
+                          <td className={`px-4 py-3 text-right tabular-nums whitespace-nowrap ${discountAmount > 0 ? "font-medium text-green-700" : "text-gray-400"}`}>
+                            {discountAmount.toLocaleString("vi-VN")}₫
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums font-bold text-gray-900 whitespace-nowrap">
                             {order.totalAmount.toLocaleString("vi-VN")}₫
                           </td>
                           {!panelOpen && (
@@ -482,9 +498,6 @@ const OrderManagement = () => {
                               {order.updatedBy?.userId?.displayName || "—"}
                             </td>
                           )}
-                          <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
-                            {formatDate(order.createdAt)}
-                          </td>
                           <td
                             className="px-4 py-3 text-center"
                             onClick={(e) => e.stopPropagation()}
@@ -533,7 +546,7 @@ const OrderManagement = () => {
                   ) : (
                     <tr>
                       <td
-                        colSpan={panelOpen ? 5 : 7}
+                        colSpan={panelOpen ? 6 : 8}
                         className="px-6 py-16 text-center text-gray-500"
                       >
                         Không tìm thấy đơn hàng nào phù hợp với bộ lọc.

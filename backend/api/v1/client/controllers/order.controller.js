@@ -1,3 +1,6 @@
+import ProductPromotion from "../../../../models/productPromotion.model.js";
+import { getActiveProductPromotions } from "../../../../helpers/productPromotion.js";
+import { resolveCheckoutPromotions } from "./promotion.controller.js";
 import Order from "../../../../models/order.model.js";
 import Product from "../../../../models/product.model.js";
 import OrderPromotion from "../../../../models/orderPromotion.model.js";
@@ -18,354 +21,364 @@ import logger from "../../../../config/logger.js";
 
 // [POST] /api/v1/order
 export const create = async (req, res) => {
+  const reservedProducts = [];
+  const reservedProductPromotions = [];
+  let reservedOrderPromotionId = null;
+  let reservedVoucherId = null;
+  let pendingOrderId = null;
+  let orderSaved = false;
+  let restored = false;
+  // Chỉ hoàn những phần request này đã trừ khi chưa lưu được đơn.
+  const restoreCheckout = async () => {
+    if (orderSaved || restored) return;
+    restored = true;
+    const updates = reservedProducts.map((item) =>
+      Product.updateOne(
+        { _id: item.productId, deleted: false },
+        { $inc: { stock: item.quantity } },
+      ),
+    );
+    for (const promotionId of reservedProductPromotions) {
+      updates.push(
+        ProductPromotion.updateOne(
+          { _id: promotionId, deleted: false, usedCount: { $gt: 0 } },
+          { $inc: { usedCount: -1 } },
+        ),
+      );
+    }
+    if (reservedOrderPromotionId) {
+      updates.push(
+        OrderPromotion.updateOne(
+          {
+            _id: reservedOrderPromotionId,
+            deleted: false,
+            usedCount: { $gt: 0 },
+          },
+          { $inc: { usedCount: -1 } },
+        ),
+      );
+    }
+    if (reservedVoucherId) {
+      updates.push(
+        CustomerVoucher.updateOne(
+          {
+            _id: reservedVoucherId,
+            deleted: false,
+            orderId: pendingOrderId,
+            isUsed: true,
+          },
+          { $set: { isUsed: false, usedAt: null, orderId: null } },
+        ),
+      );
+    }
+    const results = await Promise.allSettled(updates);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        logger.logError(
+          "Lỗi khi hoàn kho hoặc ưu đãi cho đơn chưa lưu",
+          result.reason,
+          {
+            userId: req.user?._id,
+            orderId: pendingOrderId,
+            endpoint: req.originalUrl,
+          },
+        );
+      }
+    }
+  };
   try {
     const {
       items,
       shippingAddress,
-      paymentMethod,
+      paymentMethod = "COD",
       orderPromotionId,
       customerVoucherId,
     } = req.body;
-
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({
-        message: "Danh sách sản phẩm không hợp lệ",
-      });
-    }
-
+    if (!Array.isArray(items) || !items.length)
+      return res
+        .status(400)
+        .json({ message: "Danh sách sản phẩm không hợp lệ" });
     if (
       !shippingAddress ||
       !shippingAddress.recipient ||
       !shippingAddress.phone ||
       !shippingAddress.address
-    ) {
-      return res.status(400).json({
-        message: "Thông tin địa chỉ giao hàng không hợp lệ",
-      });
-    }
-
-    const normalizedItems = [];
-    let subtotal = 0;
-
+    )
+      return res
+        .status(400)
+        .json({ message: "Thông tin giao hàng không hợp lệ" });
+    if (!["COD", "MOMO", "VNPAY"].includes(paymentMethod))
+      return res
+        .status(400)
+        .json({ message: "Phương thức thanh toán không hợp lệ" });
+    const orderItems = [];
     for (const item of items) {
-      if (!item.productId || !item.quantity || item.quantity < 1) {
-        return res.status(400).json({
-          message: "Dữ liệu sản phẩm trong đơn hàng không hợp lệ",
-        });
+      if (
+        !item ||
+        !item.productId ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1
+      )
+        return res
+          .status(400)
+          .json({ message: "Sản phẩm hoặc số lượng không hợp lệ" });
+      const productId = String(item.productId).toLowerCase();
+      const existingItem = orderItems.find(
+        (orderItem) => orderItem.productId === productId,
+      );
+      if (existingItem) {
+        existingItem.quantity += item.quantity;
+      } else {
+        orderItems.push({ productId, quantity: item.quantity });
       }
-
-      const product = await Product.findOne({
-        _id: item.productId,
-        status: "active",
-        deleted: false,
-      });
-
-      if (!product) {
-        return res.status(404).json({
-          message: `Sản phẩm không tồn tại hoặc đã ngừng kinh doanh`,
-        });
-      }
-
-      if (product.stock < item.quantity) {
-        return res.status(400).json({
-          message: `Sản phẩm ${product.name} không đủ tồn kho`,
-        });
-      }
-
-      const lineTotal = product.price * item.quantity;
-      subtotal += lineTotal;
-
-      normalizedItems.push({
-        productId: product._id,
-        quantity: item.quantity,
-        price: Number(product.price || 0),
-      });
     }
-
-    const shippingFeeValue = 30000;
-
-    let discountAmountValue = 0;
-    let validatedOrderPromotion = null;
-    let validatedCustomerVoucher = null;
-
     const customer = await Customer.findOne({ userId: req.user._id });
     if (!customer) {
-      return res.status(400).json({
-        message: "Không tìm thấy thông tin khách hàng",
+      return res.status(400).json({ message: "Không tìm thấy khách hàng" });
+    }
+    const products = await Product.find({
+      _id: { $in: orderItems.map((item) => item.productId) },
+      deleted: false,
+      status: "active",
+    }).lean();
+    if (products.length !== orderItems.length) {
+      return res.status(404).json({
+        message: "Có sản phẩm không tồn tại hoặc đã ngừng kinh doanh",
       });
     }
-
-    // Validate OrderPromotion if applied
-    if (orderPromotionId) {
-      const orderPromotion = await OrderPromotion.findOne({
-        _id: orderPromotionId,
-      }).populate("promotionId");
-
-      if (!orderPromotion || !orderPromotion.promotionId) {
-        return res.status(400).json({
-          message: "Mã khuyến mãi đơn hàng không tồn tại",
-        });
-      }
-
-      const promotion = orderPromotion.promotionId;
-      const now = new Date();
-
-      // Kiểm tra promotion cha còn active và trong thời hạn
-      if (
-        promotion.deleted ||
-        promotion.status !== "active" ||
-        promotion.startDate > now ||
-        promotion.endDate < now
-      ) {
-        return res.status(400).json({
-          message: "Mã khuyến mãi đơn hàng không còn hợp lệ",
-        });
-      }
-
-      // Check if customer already used this promotion
-      if (
-        promotion.customersUsed.some(
-          (cid) => cid.toString() === customer._id.toString(),
-        )
-      ) {
-        return res.status(400).json({
-          message: "Bạn đã sử dụng mã khuyến mãi này rồi",
-        });
-      }
-
-      // Check usage limit
-      if (
-        promotion.usageLimit != null &&
-        promotion.usedCount >= promotion.usageLimit
-      ) {
-        return res.status(400).json({
-          message: "Mã khuyến mãi đã hết lượt sử dụng",
-        });
-      }
-
-      // Check minimum order value
-      if (subtotal < orderPromotion.minOrderValue) {
-        return res.status(400).json({
-          message: `Đơn hàng tối thiểu ${orderPromotion.minOrderValue.toLocaleString("vi-VN")} VND để áp dụng mã này`,
-        });
-      }
-
-      // Calculate discount
-      if (promotion.discountType === "percentage") {
-        discountAmountValue = (subtotal * promotion.discountValue) / 100;
-        if (
-          promotion.maxDiscountAmount &&
-          discountAmountValue > promotion.maxDiscountAmount
-        ) {
-          discountAmountValue = promotion.maxDiscountAmount;
-        }
-      } else if (promotion.discountType === "fixed") {
-        discountAmountValue = promotion.discountValue;
-      }
-
-      // Giới hạn discount ≤ subtotal (không trừ vào tiền ship)
-      discountAmountValue = Math.min(discountAmountValue, subtotal);
-      discountAmountValue = Math.round(discountAmountValue);
-      validatedOrderPromotion = { orderPromotion, promotion };
+    if (
+      products.some(
+        (product) =>
+          product.stock <
+          orderItems.find((item) => item.productId === product._id.toString())
+            .quantity,
+      )
+    ) {
+      return res.status(409).json({ message: "Sản phẩm không đủ tồn kho" });
     }
-
-    // Validate CustomerVoucher if applied (override orderPromotion)
-    if (customerVoucherId) {
-      const customerVoucher = await CustomerVoucher.findOne({
-        _id: customerVoucherId,
-        customerId: customer._id,
-        isUsed: false,
-      }).populate("promotionId");
-
-      if (!customerVoucher || !customerVoucher.promotionId) {
-        return res.status(400).json({
-          message: "Voucher không còn hợp lệ hoặc đã được sử dụng",
-        });
-      }
-
-      const voucherPromotion = customerVoucher.promotionId;
-      const now = new Date();
-
-      // Kiểm tra promotion cha còn active
-      if (
-        voucherPromotion.deleted ||
-        voucherPromotion.status !== "active" ||
-        voucherPromotion.startDate > now ||
-        voucherPromotion.endDate < now
-      ) {
-        return res.status(400).json({
-          message: "Voucher không còn trong thời hạn sử dụng",
-        });
-      }
-
-      // Calculate voucher discount (override previous discount)
-      let voucherDiscount = 0;
-      if (voucherPromotion.discountType === "percentage") {
-        voucherDiscount = (subtotal * voucherPromotion.discountValue) / 100;
-        if (
-          voucherPromotion.maxDiscountAmount &&
-          voucherDiscount > voucherPromotion.maxDiscountAmount
-        ) {
-          voucherDiscount = voucherPromotion.maxDiscountAmount;
-        }
-      } else if (voucherPromotion.discountType === "fixed") {
-        voucherDiscount = voucherPromotion.discountValue;
-      }
-
-      // Giới hạn discount ≤ subtotal (không trừ vào tiền ship)
-      voucherDiscount = Math.min(voucherDiscount, subtotal);
-      voucherDiscount = Math.round(voucherDiscount);
-
-      // Voucher overrides orderPromotion if higher
-      if (voucherDiscount > discountAmountValue) {
-        discountAmountValue = voucherDiscount;
-        validatedOrderPromotion = null; // Clear order promotion
-        validatedCustomerVoucher = customerVoucher;
-      }
+    const promoMap = await getActiveProductPromotions(
+      products.map((product) => product._id),
+    );
+    const normalizedItems = products.map((product) => ({
+      productId: product._id,
+      quantity: orderItems.find(
+        (item) => item.productId === product._id.toString(),
+      ).quantity,
+      originalPrice: product.price,
+      price: promoMap[product._id.toString()]?.discountedPrice ?? product.price,
+      productPromotionId: promoMap[product._id.toString()]?._id ?? null,
+    }));
+    const subtotal = normalizedItems.reduce(
+      (sum, item) => sum + item.price * item.quantity,
+      0,
+    );
+    const result = await resolveCheckoutPromotions({
+      customerId: customer._id,
+      orderValue: subtotal,
+      orderPromotionId,
+      customerVoucherId,
+    });
+    if (result.status) {
+      return res.status(result.status).json({ message: result.message });
     }
-
-    const totalAmount = subtotal + shippingFeeValue - discountAmountValue;
-
-    // Atomic stock deduction - prevent race condition
-    const stockUpdates = [];
-    for (const item of normalizedItems) {
-      const updateResult = await Product.findOneAndUpdate(
-        {
-          _id: item.productId,
-          stock: { $gte: item.quantity },
-          deleted: false,
-          status: "active",
-        },
-        { $inc: { stock: -item.quantity } },
-        { new: true },
-      );
-
-      if (!updateResult) {
-        // Rollback previous stock changes
-        for (const rollbackItem of stockUpdates) {
-          await Product.updateOne(
-            { _id: rollbackItem.productId },
-            { $inc: { stock: rollbackItem.quantity } },
-          );
-        }
-
-        return res.status(409).json({
-          message: `Sản phẩm không đủ tồn kho (có thể đã được mua bởi người khác)`,
-        });
-      }
-
-      stockUpdates.push(item);
-    }
-
-    const createdOrder = await Order.create({
+    const order = new Order({
       customerId: customer._id,
       items: normalizedItems,
-      shippingAddress: {
-        recipient: shippingAddress.recipient,
-        phone: shippingAddress.phone,
-        address: shippingAddress.address,
+      shippingAddress,
+      paymentMethod,
+      paymentStatus: "Pending",
+      orderStatus: "Pending",
+      shippingFee: 30000,
+      orderPromotionId: result.orderRule?._id ?? null,
+      customerVoucherId: result.voucher?._id ?? null,
+      discountAmount: result.discountAmount,
+      totalAmount: subtotal + 30000 - result.discountAmount,
+      promotionSnapshot: {
+        orderDiscount: result.orderDiscount,
+        voucherDiscount: result.voucherDiscount,
+        orderCode: result.orderRule?.promotionId.code,
+        voucherCode: result.voucher?.promotionId.code,
       },
-      paymentMethod: paymentMethod || "COD",
-      paymentStatus: "Pending", // Mặc định chờ xử lý
-      orderStatus: "Pending", // Mặc định chờ xử lý
-      shippingFee: shippingFeeValue,
-      orderPromotionId: validatedOrderPromotion
-        ? validatedOrderPromotion.orderPromotion._id
-        : null,
-      customerVoucherId: validatedCustomerVoucher
-        ? validatedCustomerVoucher._id
-        : null,
-      discountAmount: discountAmountValue,
-      totalAmount: totalAmount,
     });
-
-    // Update promotion usage (chỉ Promotion cha)
-    if (validatedOrderPromotion) {
-      // Ghi nhận customer đã dùng promotion cha
-      await Promotion.updateOne(
-        { _id: validatedOrderPromotion.promotion._id },
-        {
-          $inc: { usedCount: 1 },
-          $addToSet: { customersUsed: customer._id },
-        },
-      );
+    await order.validate();
+    pendingOrderId = order._id;
+    const ruleIds = [
+      ...new Set(
+        Object.values(promoMap).map((promotion) => promotion._id.toString()),
+      ),
+    ];
+    const parentIds = new Set(
+      Object.values(promoMap).map((promotion) =>
+        promotion.promotionId.toString(),
+      ),
+    );
+    if (result.orderRule)
+      parentIds.add(result.orderRule.promotionId._id.toString());
+    if (result.voucher)
+      parentIds.add(result.voucher.promotionId._id.toString());
+    for (const promotionId of parentIds) {
+      const now = new Date();
+      const promotion = await Promotion.exists({
+        _id: promotionId,
+        deleted: false,
+        status: "active",
+        startDate: { $lte: now },
+        endDate: { $gte: now },
+      });
+      if (!promotion) {
+        return res.status(409).json({
+          message: "Chương trình vừa thay đổi hoặc đã hết hạn",
+        });
+      }
     }
-
-    // Mark voucher as used
-    if (validatedCustomerVoucher) {
-      await CustomerVoucher.updateOne(
-        { _id: validatedCustomerVoucher._id },
+    for (const productPromotionId of ruleIds) {
+      const usage = await ProductPromotion.updateOne(
         {
-          isUsed: true,
-          usedAt: new Date(),
-          orderId: createdOrder._id,
+          _id: productPromotionId,
+          deleted: false,
+          $or: [
+            { usageLimit: null },
+            { $expr: { $lt: ["$usedCount", "$usageLimit"] } },
+          ],
         },
+        { $inc: { usedCount: 1 } },
       );
+      if (!usage.modifiedCount) {
+        await restoreCheckout();
+        return res.status(409).json({
+          message: "Ưu đãi sản phẩm vừa hết lượt sử dụng",
+        });
+      }
+      reservedProductPromotions.push(productPromotionId);
     }
-
-    // Clear cart after successful order creation
-    await Cart.updateOne({ customerId: customer._id }, { items: [] });
-
+    if (result.orderRule) {
+      const usage = await OrderPromotion.updateOne(
+        {
+          _id: result.orderRule._id,
+          deleted: false,
+          $or: [
+            { usageLimit: null },
+            { $expr: { $lt: ["$usedCount", "$usageLimit"] } },
+          ],
+        },
+        { $inc: { usedCount: 1 } },
+      );
+      if (!usage.modifiedCount) {
+        await restoreCheckout();
+        return res
+          .status(409)
+          .json({ message: "Bậc hóa đơn vừa hết lượt sử dụng" });
+      }
+      reservedOrderPromotionId = result.orderRule._id;
+    }
+    for (const item of normalizedItems) {
+      const stock = await Product.updateOne(
+        {
+          _id: item.productId,
+          deleted: false,
+          status: "active",
+          stock: { $gte: item.quantity },
+        },
+        { $inc: { stock: -item.quantity } },
+      );
+      if (!stock.modifiedCount) {
+        await restoreCheckout();
+        return res.status(409).json({ message: "Sản phẩm không đủ tồn kho" });
+      }
+      reservedProducts.push(item);
+    }
+    if (result.voucher) {
+      const used = await CustomerVoucher.updateOne(
+        {
+          _id: result.voucher._id,
+          customerId: customer._id,
+          deleted: false,
+          isUsed: false,
+        },
+        { $set: { isUsed: true, usedAt: new Date(), orderId: order._id } },
+      );
+      if (!used.modifiedCount) {
+        await restoreCheckout();
+        return res.status(409).json({
+          message: "Voucher đã được sử dụng trong đơn hàng khác",
+        });
+      }
+      reservedVoucherId = result.voucher._id;
+    }
+    await order.save();
+    orderSaved = true;
+    const createdOrder = order;
+    try {
+      await Cart.updateOne(
+        { customerId: customer._id },
+        { $set: { items: [] } },
+      );
+    } catch (error) {
+      logger.logWarning("Đơn đã được tạo nhưng chưa cập nhật được giỏ hàng", {
+        orderId: createdOrder._id,
+        message: error.message,
+      });
+    }
     const populatedOrder = await Order.findOne({ _id: createdOrder._id })
       .populate("customerId")
       .populate("items.productId", "name images price");
-
-    // Send order confirmation email
     try {
-      if (req.user.email) {
+      if (req.user.email)
         await sendEmail(
           req.user.email,
           "Xác nhận đơn hàng - Đặc Sản Ba Miền",
           orderConfirmationTemplate(populatedOrder),
         );
-      }
     } catch (error) {
       logger.logWarning("Lỗi gửi email xác nhận đơn hàng", {
         orderId: createdOrder._id,
-        email: req.user.email,
-        endpoint: req.originalUrl,
+        message: error.message,
       });
     }
-
-    if (paymentMethod === "MOMO") {
-      const momoResponse = await createMoMoPayment(createdOrder, totalAmount);
-
-      if (momoResponse) {
-        return res.status(201).json({
-          message: "Tạo đơn hàng thành công, đang chuyển hướng sang MoMo...",
-          data: populatedOrder,
-          paymentUrl: momoResponse.payUrl,
-        });
+    // Chỉ gọi cổng thanh toán sau khi đã lưu đơn thành công.
+    try {
+      if (paymentMethod === "MOMO") {
+        const payment = await createMoMoPayment(
+          createdOrder,
+          createdOrder.totalAmount,
+        );
+        if (payment)
+          return res.status(201).json({
+            message: "Tạo đơn hàng thành công",
+            data: populatedOrder,
+            paymentUrl: payment.payUrl,
+          });
+      } else if (paymentMethod === "VNPAY") {
+        const paymentUrl = await createVNPAYPayment(
+          createdOrder,
+          createdOrder.totalAmount,
+        );
+        if (paymentUrl)
+          return res.status(201).json({
+            message: "Tạo đơn hàng thành công",
+            data: populatedOrder,
+            paymentUrl,
+          });
       }
-    } else if (paymentMethod === "VNPAY") {
-      const vnpayResponse = await createVNPAYPayment(createdOrder, totalAmount);
-
-      if (vnpayResponse) {
-        return res.status(201).json({
-          message: "Tạo đơn hàng thành công, đang chuyển hướng sang VNPAY...",
-          data: populatedOrder,
-          paymentUrl: vnpayResponse,
-        });
-      }
+    } catch (error) {
+      logger.logWarning("Tạo link thanh toán thất bại, có thể thanh toán lại", {
+        orderId: createdOrder._id,
+        message: error.message,
+      });
     }
-
-    res.status(201).json({
-      message: "Tạo đơn hàng thành công",
-      data: populatedOrder,
-    });
+    res
+      .status(201)
+      .json({ message: "Tạo đơn hàng thành công", data: populatedOrder });
   } catch (error) {
-    logger.logError("Lỗi khi tạo đơn hàng", error, {
+    await restoreCheckout();
+    logger.logError("Lỗi khi gọi create order", error, {
       userId: req.user?._id,
-      items: req.body?.items?.length,
       endpoint: req.originalUrl,
     });
-    res.status(500).json({
-      message: "Lỗi hệ thống",
-    });
+    res.status(500).json({ message: "Lỗi hệ thống" });
   }
 };
 
-// [POST] /api/v1/order/momo-callback
 export const momoCallback = async (req, res) => {
   try {
     const {
@@ -750,95 +763,57 @@ export const getOrderReviews = async (req, res) => {
 // [PATCH] /api/v1/order/cancel/:orderId
 export const cancelOrder = async (req, res) => {
   try {
-    const orderId = req.params.orderId;
-
     const customer = await Customer.findOne({ userId: req.user._id });
     if (!customer) {
-      return res.status(400).json({
-        message: "Không tìm thấy thông tin khách hàng",
-      });
+      return res.status(400).json({ message: "Không tìm thấy khách hàng" });
     }
-
     const order = await Order.findOne({
-      _id: orderId,
+      _id: req.params.orderId,
       customerId: customer._id,
     });
-
     if (!order) {
-      return res.status(404).json({
-        message: "Đơn hàng không tồn tại",
-      });
+      return res.status(404).json({ message: "Đơn hàng không tồn tại" });
     }
-
-    // Client chỉ được hủy đơn khi orderStatus là Pending
     if (order.orderStatus !== "Pending") {
-      return res.status(400).json({
-        message: "Chỉ có thể hủy đơn hàng đang chờ xử lý",
-      });
+      return res
+        .status(409)
+        .json({ message: "Chỉ có thể hủy đơn hàng đang chờ xử lý" });
     }
-
-    // Đơn đã thanh toán online không cho phép tự hủy
     if (order.paymentStatus === "Paid") {
-      return res.status(400).json({
-        message:
-          "Đơn hàng đã thanh toán không thể tự hủy. Vui lòng liên hệ hỗ trợ",
-      });
+      return res
+        .status(409)
+        .json({ message: "Đơn đã thanh toán cần liên hệ hỗ trợ để hủy" });
     }
-
-    // Restore inventory
+    const cancelledOrder = await Order.findOneAndUpdate(
+      {
+        _id: order._id,
+        customerId: customer._id,
+        orderStatus: "Pending",
+        paymentStatus: { $ne: "Paid" },
+      },
+      { $set: { orderStatus: "Cancelled" } },
+      { new: true },
+    );
+    if (!cancelledOrder) {
+      return res.status(409).json({ message: "Đơn hàng vừa được cập nhật" });
+    }
+    // Chỉ request hủy thành công mới hoàn kho; giữ lịch sử đã dùng ưu đãi.
     for (const item of order.items) {
       await Product.updateOne(
-        { _id: item.productId },
+        { _id: item.productId, deleted: false },
         { $inc: { stock: item.quantity } },
       );
     }
-
-    // Rollback OrderPromotion usage (chỉ rollback promotion cha)
-    if (order.orderPromotionId) {
-      const orderPromo = await OrderPromotion.findOne({
-        _id: order.orderPromotionId,
-      });
-      if (orderPromo) {
-        await Promotion.updateOne(
-          { _id: orderPromo.promotionId },
-          {
-            $inc: { usedCount: -1 },
-            $pull: { customersUsed: customer._id },
-          },
-        );
-      }
-    }
-
-    // Rollback CustomerVoucher usage
-    if (order.customerVoucherId) {
-      await CustomerVoucher.updateOne(
-        { _id: order.customerVoucherId },
-        {
-          isUsed: false,
-          usedAt: null,
-          orderId: null,
-        },
-      );
-    }
-
-    const cancelledOrder = await Order.findOneAndUpdate(
-      { _id: orderId },
-      { orderStatus: "Cancelled" },
-      { new: true },
-    ).populate("items.productId", "name images price");
-
-    res.status(200).json({
-      message: "Hủy đơn hàng thành công",
-      data: cancelledOrder,
-    });
+    await cancelledOrder.populate("items.productId", "name images price");
+    res
+      .status(200)
+      .json({ message: "Hủy đơn hàng thành công", data: cancelledOrder });
   } catch (error) {
-    logger.logError("Lỗi khi hủy đơn hàng", error, {
+    logger.logError("Lỗi khi gọi cancelOrder order", error, {
       userId: req.user?._id,
-      orderId: req.params?.orderId,
+      orderId: req.params.orderId,
       endpoint: req.originalUrl,
     });
-    res.status(500).json({
-      message: "Lỗi hệ thống",
-    });
+    res.status(500).json({ message: "Lỗi hệ thống" });
   }
 };

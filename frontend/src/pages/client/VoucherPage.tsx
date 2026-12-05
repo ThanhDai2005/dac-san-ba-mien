@@ -1,7 +1,7 @@
+import { promotionError } from "@/lib/adminPromotion";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { usePromotionStore } from "@/stores/usePromotionStore";
-import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
 import type { CollectibleVoucher } from "@/types/store";
 
@@ -94,6 +94,9 @@ const VoucherCard = ({
               <p className="font-bold text-gray-900 text-sm leading-snug line-clamp-2">
                 {promotion.title}
               </p>
+              <p className="mt-1 text-xs leading-5 text-gray-600">
+                Tiền hàng sau giảm hóa đơn từ {(promotion.minOrderValue ?? 0).toLocaleString("vi-VN")}đ.
+              </p>
               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium bg-orange-50 text-orange-600 px-2 py-0.5 rounded-full">
                   <span className="material-symbols-outlined text-[12px]">
@@ -179,6 +182,9 @@ const MyVoucherCard = ({
           <p className="font-bold text-gray-900 text-sm leading-snug line-clamp-2">
             {promotion.title}
           </p>
+          <p className="mt-1 text-xs leading-5 text-gray-600">
+            Tiền hàng sau giảm hóa đơn từ {(promotion.minOrderValue ?? 0).toLocaleString("vi-VN")}đ.
+          </p>
           <div className="flex items-center gap-2 mt-1.5">
             <span
               className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
@@ -213,7 +219,6 @@ const MyVoucherCard = ({
 // ─── VoucherPage ──────────────────────────────────────────
 const VoucherPage = () => {
   const navigate = useNavigate();
-  const { user } = useAuthStore();
   const {
     collectibleVouchers,
     loading,
@@ -233,10 +238,8 @@ const VoucherPage = () => {
     try {
       await collectVoucher(promotionId);
       toast.success("Đã lưu voucher vào ví của bạn!");
-    } catch (error: any) {
-      toast.error(
-        error.response?.data?.message || "Không thể lưu voucher",
-      );
+    } catch (error) {
+      toast.error(promotionError(error));
     }
   };
 
@@ -288,7 +291,7 @@ const VoucherPage = () => {
             Kho Voucher Đặc Sản Ba Miền
           </h1>
           <p className="text-white/80 text-base">
-            Lưu ngay — dùng khi thanh toán để tiết kiệm hơn nữa!
+            Voucher được phát riêng cho bạn, dùng một lần khi thanh toán.
           </p>
 
           {/* Stats row */}
@@ -392,7 +395,7 @@ const VoucherPage = () => {
             </h3>
             <p className="text-gray-500 text-sm mb-6">
               {tab === "mine"
-                ? "Hãy chuyển sang tab Tất cả ưu đãi để lưu voucher về ví nhé!"
+                ? "Voucher được phát từ các chương trình khuyến mãi sẽ xuất hiện tại đây."
                 : "Hệ thống đang cập nhật các ưu đãi mới, quay lại sau bạn nhé!"}
             </p>
             {tab === "mine" && (

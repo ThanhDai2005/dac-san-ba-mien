@@ -31,4 +31,6 @@ export interface Product {
   createdAt: string;
   updatedAt: string;
   activePromotion?: ActivePromotion | null;
+  originalPrice?: number;
+  discountedPrice?: number;
 }

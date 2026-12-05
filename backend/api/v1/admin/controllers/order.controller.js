@@ -1,8 +1,5 @@
 import Order from "../../../../models/order.model.js";
 import Product from "../../../../models/product.model.js";
-import OrderPromotion from "../../../../models/orderPromotion.model.js";
-import CustomerVoucher from "../../../../models/customerVoucher.model.js";
-import Promotion from "../../../../models/promotion.model.js";
 import logger from "../../../../config/logger.js";
 
 // [GET] /api/v1/admin/order
@@ -211,51 +208,6 @@ export const updateStatus = async (req, res) => {
       }
     }
 
-    // Khi hủy đơn: hoàn trả stock + rollback promotion
-    if (
-      orderStatus === "Cancelled" &&
-      existedOrder.orderStatus !== "Cancelled"
-    ) {
-      // Hoàn trả stock (chỉ với Pending)
-      if (existedOrder.orderStatus === "Pending") {
-        for (const item of existedOrder.items) {
-          await Product.updateOne(
-            { _id: item.productId },
-            { $inc: { stock: item.quantity } },
-          );
-        }
-      }
-
-      // Rollback OrderPromotion usage
-      if (existedOrder.orderPromotionId) {
-        const orderPromo = await OrderPromotion.findOne({
-          _id: existedOrder.orderPromotionId,
-        });
-        if (orderPromo) {
-          // Rollback promotion cha
-          await Promotion.updateOne(
-            { _id: orderPromo.promotionId },
-            {
-              $inc: { usedCount: -1 },
-              $pull: { customersUsed: existedOrder.customerId },
-            },
-          );
-        }
-      }
-
-      // Rollback CustomerVoucher usage
-      if (existedOrder.customerVoucherId) {
-        await CustomerVoucher.updateOne(
-          { _id: existedOrder.customerVoucherId },
-          {
-            isUsed: false,
-            usedAt: null,
-            orderId: null,
-          },
-        );
-      }
-    }
-
     const updatePayload = {
       updatedBy: req.staffId || null,
     };
@@ -277,11 +229,29 @@ export const updateStatus = async (req, res) => {
       updatePayload.paymentStatus = "Paid";
     }
 
-    const updatedOrder = await Order.findOneAndUpdate(
-      { _id: orderId },
-      updatePayload,
-      { new: true },
-    )
+    const updateFilter = {
+      _id: orderId,
+      orderStatus: existedOrder.orderStatus,
+      paymentStatus: existedOrder.paymentStatus,
+    };
+
+    const result = await Order.updateOne(updateFilter, updatePayload);
+    if (!result.matchedCount) {
+      return res
+        .status(409)
+        .json({ message: "Đơn hàng vừa được cập nhật. Vui lòng tải lại" });
+    }
+    if (orderStatus === "Cancelled") {
+      // Chỉ request đổi trạng thái thành công mới được hoàn kho.
+      for (const item of existedOrder.items) {
+        await Product.updateOne(
+          { _id: item.productId, deleted: false },
+          { $inc: { stock: item.quantity } },
+        );
+      }
+    }
+
+    const updatedOrder = await Order.findOne({ _id: orderId })
       .populate({
         path: "customerId",
         select: "userId address",

@@ -1,3 +1,4 @@
+import PromotionManagement from "@/pages/admin/PromotionManagement";
 import AdminLoginPage from "@/pages/admin/AdminLoginPage";
 import AdminRouter from "@/components/auth/AdminRouter";
 import AdminLayout from "@/components/admin/AdminLayout";
@@ -21,15 +22,6 @@ import BlogCategoryEdit from "@/pages/admin/BlogCategoryEdit";
 import BlogManagement from "@/pages/admin/BlogManagement";
 import BlogCreate from "@/pages/admin/BlogCreate";
 import BlogEdit from "@/pages/admin/BlogEdit";
-import OrderPromotionManagement from "@/pages/admin/OrderPromotionManagement";
-import OrderPromotionCreate from "@/pages/admin/OrderPromotionCreate";
-import OrderPromotionEdit from "@/pages/admin/OrderPromotionEdit";
-import ProductPromotionManagement from "@/pages/admin/ProductPromotionManagement";
-import ProductPromotionCreate from "@/pages/admin/ProductPromotionCreate";
-import ProductPromotionEdit from "@/pages/admin/ProductPromotionEdit";
-import CustomerVoucherManagement from "@/pages/admin/CustomerVoucherManagement";
-import CustomerVoucherCreate from "@/pages/admin/CustomerVoucherCreate";
-import CustomerVoucherIssue from "@/pages/admin/CustomerVoucherIssue";
 import CustomerManagement from "@/pages/admin/CustomerManagement";
 import CustomerCreate from "@/pages/admin/CustomerCreate";
 import CustomerEdit from "@/pages/admin/CustomerEdit";
@@ -138,42 +130,7 @@ const adminRoute = {
               path: "blog/edit/:blogId",
               element: <BlogEdit />,
             },
-            {
-              path: "order-promotions",
-              element: <OrderPromotionManagement />,
-            },
-            {
-              path: "order-promotion/create",
-              element: <OrderPromotionCreate />,
-            },
-            {
-              path: "order-promotion/edit/:orderPromotionId",
-              element: <OrderPromotionEdit />,
-            },
-            {
-              path: "product-promotions",
-              element: <ProductPromotionManagement />,
-            },
-            {
-              path: "product-promotion/create",
-              element: <ProductPromotionCreate />,
-            },
-            {
-              path: "product-promotion/edit/:productPromotionId",
-              element: <ProductPromotionEdit />,
-            },
-            {
-              path: "customer-vouchers",
-              element: <CustomerVoucherManagement />,
-            },
-            {
-              path: "customer-vouchers/create",
-              element: <CustomerVoucherCreate />,
-            },
-            {
-              path: "customer-vouchers/issue/:promotionId",
-              element: <CustomerVoucherIssue />,
-            },
+            { path: "promotions", element: <PromotionManagement /> },
             {
               path: "customers",
               element: <CustomerManagement />,

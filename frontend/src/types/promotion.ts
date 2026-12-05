@@ -7,6 +7,7 @@ export interface Promotion {
   discountType: "percentage" | "fixed";
   discountValue: number;
   maxDiscountAmount: number | null;
+  minOrderValue?: number;
   usageLimit: number | null;
   usedCount: number;
   customersUsed: string[];
@@ -30,7 +31,14 @@ export interface OrderPromotion {
 export interface ProductPromotion {
   _id: string;
   promotionId: Promotion;
-  productIds: Pick<Product, "_id" | "name" | "images" | "price">[];
+  items: {
+    productId: Pick<Product, "_id" | "name" | "images" | "price"> | null;
+    discountType: "percentage" | "fixed";
+    discountValue: number;
+    maxDiscountAmount: number | null;
+  }[];
+  usageLimit: number | null;
+  usedCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -52,6 +60,7 @@ export interface AvailablePromotion {
   voucherId?: string;
   promotion: Promotion;
   minOrderValue?: number;
+  maxOrderValue?: number | null;
 }
 
 export interface AppliedPromotion {
@@ -63,10 +72,25 @@ export interface AppliedPromotion {
   discountAmount: number;
 }
 
+export interface PromotionChoices {
+  orderPromotionId?: string | null;
+  customerVoucherId?: string | null;
+}
+
+export interface RankedPromotion {
+  item: AvailablePromotion;
+  eligible: boolean;
+  actualDiscount: number;
+  shortfall: number;
+  reason: string;
+}
+
 export interface CalculateDiscountResponse {
   orderValue: number;
   discountAmount: number;
   finalAmount: number;
+  orderDiscount: number;
+  voucherDiscount: number;
   appliedPromo: {
     type: "orderPromotion" | "customerVoucher";
     code: string;

@@ -1,39 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Link, useNavigate } from "react-router";
 import { useCartStore } from "@/stores/useCartStore";
 import { usePromotionStore } from "@/stores/usePromotionStore";
+import CheckoutPromotions from "@/components/client/CheckoutPromotions";
 import { toast } from "sonner";
-import type { AvailablePromotion } from "@/types/promotion";
-import {
-  CheckCircle2,
-  Tag,
-  Trash2,
-  Minus,
-  Plus,
-  PlusCircle,
-  ChevronDown,
-  Gift,
-  Ticket,
-  X,
-  ShoppingCart,
-} from "lucide-react";
+import { Trash2, Minus, Plus, PlusCircle, ShoppingCart } from "lucide-react";
 
 const CartPage = () => {
   const navigate = useNavigate();
   const { cart, loading, getCart, updateQuantity, removeFromCart } =
     useCartStore();
-  const {
-    applyPromotion,
-    applyPromotionById,
-    appliedPromotion,
-    clearPromotion,
-    getAvailablePromotions,
-    availablePromotions,
-  } = usePromotionStore();
-
-  const [promoCode, setPromoCode] = useState("");
-  const [applyingPromo, setApplyingPromo] = useState(false);
-  const [showPromoDropdown, setShowPromoDropdown] = useState(false);
+  const { discountResult, loading: promotionLoading } = usePromotionStore();
 
   const cartLength = cart?.items.reduce(
     (tong, item) => tong + item.quantity,
@@ -49,88 +26,14 @@ const CartPage = () => {
 
   const subtotal = calculateSubtotal();
   const shippingFee = subtotal > 0 ? 30000 : 0;
-  const discount = appliedPromotion?.discountAmount || 0;
+  const discount =
+    discountResult?.orderValue === subtotal ? discountResult.discountAmount : 0;
   const total = Math.max(0, subtotal + shippingFee - discount);
 
   useEffect(() => {
     getCart();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [getCart, navigate]);
-
-  useEffect(() => {
-    if (cart?.items && cart.items.length > 0) {
-      getAvailablePromotions();
-    }
-  }, [cart?.items?.length, getAvailablePromotions]);
-
-  // Validate appliedPromotion: nếu không còn trong availablePromotions → auto clear
-  useEffect(() => {
-    if (!appliedPromotion || !availablePromotions) return;
-
-    const allAvailable = [
-      ...(availablePromotions.orderPromotions || []),
-      ...(availablePromotions.customerVouchers || []),
-    ];
-
-    let stillValid = false;
-
-    if (appliedPromotion.type === "orderPromotion") {
-      stillValid = allAvailable.some(
-        (p) =>
-          p.type === "orderPromotion" &&
-          p.orderPromotionId === appliedPromotion.orderPromotionId,
-      );
-    } else if (appliedPromotion.type === "customerVoucher") {
-      stillValid = allAvailable.some(
-        (p) =>
-          p.type === "customerVoucher" &&
-          p.voucherId === appliedPromotion.customerVoucherId,
-      );
-    }
-
-    if (!stillValid) {
-      clearPromotion();
-      setPromoCode("");
-      toast.info("Mã khuyến mãi đã ngưng áp dụng hoặc không còn hợp lệ");
-    }
-  }, [availablePromotions, appliedPromotion, clearPromotion]);
-
-  // Auto-apply từ VoucherPage: chờ list available xong, ghi đè mã cũ
-  useEffect(() => {
-    const autoCode = localStorage.getItem("autoApplyPromoCode");
-    if (!autoCode || subtotal <= 0) return;
-
-    // Chưa load xong danh sách KM → đợi lần render sau
-    if (!availablePromotions) return;
-
-    localStorage.removeItem("autoApplyPromoCode");
-    setPromoCode(autoCode);
-
-    const run = async () => {
-      try {
-        // Ghi đè mã đang dùng (nếu có)
-        if (appliedPromotion) {
-          clearPromotion();
-        }
-        setApplyingPromo(true);
-        await applyPromotion(autoCode.trim().toUpperCase(), subtotal);
-        toast.success(`Đã áp dụng mã ${autoCode.toUpperCase()}`);
-      } catch (error: any) {
-        toast.error(
-          error.response?.data?.message || "Mã khuyến mãi không hợp lệ",
-        );
-      } finally {
-        setApplyingPromo(false);
-      }
-    };
-
-    run();
-    // Chỉ phụ thuộc subtotal + availablePromotions (không phụ thuộc appliedPromotion
-    // để tránh chặn khi đang có mã cũ)
-  }, [subtotal, availablePromotions]);
-
-  const orderPromoOptions: AvailablePromotion[] =
-    availablePromotions?.orderPromotions ?? [];
 
   const handleUpdateQuantity = async (
     productId: string,
@@ -139,13 +42,6 @@ const CartPage = () => {
     if (newQuantity < 1) return;
     try {
       await updateQuantity(productId, newQuantity);
-      if (appliedPromotion) {
-        clearPromotion();
-        setPromoCode("");
-        toast.info(
-          "Đơn hàng thay đổi, vui lòng áp dụng lại mã khuyến mãi nếu có.",
-        );
-      }
     } catch {
       toast.error("Lỗi khi cập nhật số lượng");
     }
@@ -154,76 +50,10 @@ const CartPage = () => {
   const handleRemove = async (productId: string) => {
     try {
       await removeFromCart(productId);
-      if (appliedPromotion) {
-        clearPromotion();
-        setPromoCode("");
-      }
       toast.success("Đã xóa sản phẩm khỏi giỏ hàng");
     } catch {
       toast.error("Lỗi khi xóa sản phẩm");
     }
-  };
-
-  const handleApplyPromo = async (codeOverride?: string) => {
-    const code = codeOverride || promoCode;
-
-    if (!code?.trim()) {
-      toast.error("Vui lòng nhập mã khuyến mãi");
-      return;
-    }
-    if (subtotal === 0) {
-      toast.error("Giỏ hàng trống");
-      return;
-    }
-    try {
-      setApplyingPromo(true);
-      await applyPromotion(code.trim().toUpperCase(), subtotal);
-      toast.success(`Đã áp dụng mã ${code.trim().toUpperCase()}`);
-    } catch (error: any) {
-      toast.error(
-        error.response?.data?.message || "Mã khuyến mãi không hợp lệ",
-      );
-    } finally {
-      setApplyingPromo(false);
-    }
-  };
-
-  const handleSelectOrderPromo = async (promo: AvailablePromotion) => {
-    setShowPromoDropdown(false);
-    if (subtotal === 0) {
-      toast.error("Giỏ hàng trống");
-      return;
-    }
-    if (promo.minOrderValue && subtotal < promo.minOrderValue) {
-      toast.error(
-        `Đơn hàng tối thiểu ${promo.minOrderValue.toLocaleString("vi-VN")}đ để dùng khuyến mãi này`,
-      );
-      return;
-    }
-    try {
-      setApplyingPromo(true);
-      await applyPromotionById(promo, subtotal);
-      setPromoCode(promo.promotion.code);
-      toast.success(`Đã áp dụng: ${promo.promotion.title}`);
-    } catch (error: any) {
-      toast.error(
-        error.response?.data?.message || "Không thể áp dụng khuyến mãi",
-      );
-    } finally {
-      setApplyingPromo(false);
-    }
-  };
-
-  const formatDiscount = (promo: AvailablePromotion) => {
-    const p = promo.promotion;
-    if (p.discountType === "percentage") {
-      return `Giảm ${p.discountValue}%${
-        p.maxDiscountAmount
-          ? ` (tối đa ${p.maxDiscountAmount.toLocaleString("vi-VN")}đ)`
-          : ""
-      }`;
-    }
-    return `Giảm ${p.discountValue.toLocaleString("vi-VN")}đ`;
   };
 
   if (loading && (!cart || cart.items.length === 0)) {
@@ -406,169 +236,11 @@ const CartPage = () => {
               </div>
             </div>
 
-            {/* PROMO SECTION */}
-            <div className="mb-5 space-y-3">
-              <div className="relative">
-                <input
-                  type="text"
-                  value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                  placeholder="Nhập mã khuyến mãi"
-                  className="w-full h-11 pl-4 pr-24 rounded-xl border border-gray-200 bg-white focus:border-[#b51c00] focus:ring-1 focus:ring-[#b51c00] outline-none transition-colors text-sm"
-                  disabled={applyingPromo}
-                />
-                <button
-                  onClick={() => handleApplyPromo()}
-                  disabled={applyingPromo || !promoCode.trim()}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-4 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-lg transition-colors text-sm disabled:opacity-50 cursor-pointer"
-                >
-                  {applyingPromo ? "..." : "Áp dụng"}
-                </button>
-              </div>
-
-              {orderPromoOptions.length > 0 && (
-                <div className="relative">
-                  <button
-                    onClick={() => setShowPromoDropdown((v) => !v)}
-                    disabled={applyingPromo}
-                    className="w-full p-3 rounded-xl border border-dashed border-[#b51c00]/50 bg-red-50/40 text-[#b51c00] font-medium text-sm text-left flex items-center justify-between hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Tag className="w-[18px] h-[18px] shrink-0" />
-                      <span className="truncate">
-                        {appliedPromotion?.type === "orderPromotion"
-                          ? appliedPromotion.title
-                          : `${orderPromoOptions.length} ưu đãi đơn hàng`}
-                      </span>
-                    </div>
-                    <ChevronDown
-                      className={`w-[18px] h-[18px] shrink-0 transition-transform duration-200 ${
-                        showPromoDropdown ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-
-                  {showPromoDropdown && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-10"
-                        onClick={() => setShowPromoDropdown(false)}
-                      />
-                      <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-20 overflow-hidden">
-                        <div className="px-3 py-2 bg-gray-50 border-b border-gray-100">
-                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
-                            Ưu đãi đơn hàng
-                          </p>
-                        </div>
-                        <div className="max-h-52 overflow-y-auto">
-                          {orderPromoOptions.map((promo) => {
-                            const meetsMin =
-                              !promo.minOrderValue ||
-                              subtotal >= promo.minOrderValue;
-                            const isActive =
-                              appliedPromotion?.code === promo.promotion.code;
-                            return (
-                              <button
-                                key={promo.orderPromotionId}
-                                onClick={() => handleSelectOrderPromo(promo)}
-                                disabled={!meetsMin}
-                                className={`w-full px-4 py-3 text-left flex items-start gap-3 hover:bg-gray-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-50 last:border-0 ${
-                                  isActive ? "bg-green-50" : ""
-                                }`}
-                              >
-                                <div className="w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center shrink-0 mt-0.5">
-                                  {isActive ? (
-                                    <CheckCircle2 className="w-4 h-4 text-green-600" />
-                                  ) : (
-                                    <Tag className="w-4 h-4 text-[#b51c00]" />
-                                  )}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p
-                                    className={`text-sm font-semibold truncate ${
-                                      isActive
-                                        ? "text-green-700"
-                                        : "text-gray-900"
-                                    }`}
-                                  >
-                                    {promo.promotion.title}
-                                  </p>
-                                  <p className="text-xs text-[#b51c00] font-medium">
-                                    {formatDiscount(promo)}
-                                  </p>
-                                  {promo.minOrderValue && (
-                                    <p
-                                      className={`text-xs mt-0.5 ${
-                                        meetsMin
-                                          ? "text-gray-400"
-                                          : "text-orange-500 font-medium"
-                                      }`}
-                                    >
-                                      {meetsMin
-                                        ? `Đơn tối thiểu ${promo.minOrderValue.toLocaleString("vi-VN")}đ ✓`
-                                        : `Cần thêm ${(promo.minOrderValue - subtotal).toLocaleString("vi-VN")}đ nữa`}
-                                    </p>
-                                  )}
-                                </div>
-                                {isActive && (
-                                  <span className="shrink-0 text-xs text-green-600 font-bold mt-0.5">
-                                    Đang dùng
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <div className="px-4 py-2.5 bg-gray-50 border-t border-gray-100">
-                          <button
-                            onClick={() => {
-                              setShowPromoDropdown(false);
-                              navigate("/vouchers");
-                            }}
-                            className="text-xs text-[#b51c00] font-medium hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <Gift className="w-3.5 h-3.5" />
-                            Xem tất cả ưu đãi của bạn →
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {appliedPromotion && (
-                <div className="p-3 bg-green-50 border border-green-200 rounded-xl flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Ticket className="w-5 h-5 text-green-600 shrink-0" />
-                    <div>
-                      <p className="text-sm font-bold text-green-800">
-                        {appliedPromotion.title}
-                      </p>
-                      <p className="text-xs text-green-600">
-                        Mã: {appliedPromotion.code} · Giảm{" "}
-                        {appliedPromotion.discountAmount.toLocaleString(
-                          "vi-VN",
-                        )}
-                        đ
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => {
-                      clearPromotion();
-                      setPromoCode("");
-                    }}
-                    className="text-green-600 hover:text-green-800 cursor-pointer"
-                  >
-                    <X className="w-[18px] h-[18px]" />
-                  </button>
-                </div>
-              )}
-            </div>
+            <CheckoutPromotions subtotal={subtotal} />
 
             <button
               onClick={() => navigate("/checkout")}
+              disabled={promotionLoading}
               className="w-full bg-[#b51c00] text-white py-3.5 rounded-xl font-bold hover:bg-[#8e1400] transition shadow-md shadow-red-100 active:scale-[0.98] cursor-pointer"
             >
               Tiến hành thanh toán

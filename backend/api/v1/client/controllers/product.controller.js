@@ -40,18 +40,16 @@ export const list = async (req, res) => {
         .populate("categoryId", "name slug")
         .lean();
 
-      // Gắn activePromotion cho toàn bộ sản phẩm
-      const allProductIds = allProducts.map((p) => p._id);
-      const promoMap = await getActiveProductPromotions(allProductIds);
-
-      allProducts = allProducts.map((product) => ({
-        ...product,
-        activePromotion: promoMap[product._id.toString()] || null,
-      }));
-
       // ✅ Lưu TOÀN BỘ danh sách vào RAM (TTL: 10 phút)
       setCachedSearch(ALL_PRODUCTS_CACHE_KEY, allProducts, 600);
     }
+
+    const promoMap = await getActiveProductPromotions(allProducts.map((p) => p._id));
+    allProducts = allProducts.map((product) => ({ ...product,
+      activePromotion: promoMap[product._id.toString()] || null,
+      originalPrice: product.price,
+      discountedPrice: promoMap[product._id.toString()]?.discountedPrice ?? product.price,
+    }));
 
     // ✅ Bước 3: LỌC TRONG RAM bằng JavaScript (KHÔNG query DB nữa)
     const slugify = (str = "") => {
@@ -183,6 +181,8 @@ export const detail = async (req, res) => {
       data: {
         ...data,
         activePromotion: promoMap[data._id.toString()] || null,
+        originalPrice: data.price,
+        discountedPrice: promoMap[data._id.toString()]?.discountedPrice ?? data.price,
       },
     });
   } catch (error) {

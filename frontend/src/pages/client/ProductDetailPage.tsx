@@ -1,3 +1,4 @@
+import { promotionPrice } from "@/lib/adminPromotion";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router";
 import { useProductStore } from "@/stores/useProductStore";
@@ -31,7 +32,8 @@ const ProductDetailPage = () => {
   const { accessToken } = useAuthStore();
   const { currentProduct, loading, getDetail, getList } = useProductStore();
   const { addToCart } = useCartStore();
-  const { getReviewsByProduct, resetReviews, reviews, totalItems } = useReviewStore();
+  const { getReviewsByProduct, resetReviews, reviews, totalItems } =
+    useReviewStore();
 
   useEffect(() => {
     const fetchProduct = async () => {
@@ -279,18 +281,8 @@ const ProductDetailPage = () => {
     discountType: "percentage" | "fixed",
     discountValue: number,
     maxDiscountAmount: number | null,
-  ): number => {
-    let discount = 0;
-    if (discountType === "percentage") {
-      discount = (price * discountValue) / 100;
-      if (maxDiscountAmount && discount > maxDiscountAmount) {
-        discount = maxDiscountAmount;
-      }
-    } else {
-      discount = discountValue;
-    }
-    return Math.max(0, Math.round(price - discount));
-  };
+  ) =>
+    promotionPrice(price, { discountType, discountValue, maxDiscountAmount });
 
   const promo = currentProduct.activePromotion;
   const discountedPrice = promo

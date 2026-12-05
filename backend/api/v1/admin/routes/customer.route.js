@@ -3,8 +3,13 @@ const router = express.Router();
 
 import * as controller from "../controllers/customer.controller.js";
 import { requirePermission } from "../middlewares/permission.middleware.js";
+import * as importController from "../controllers/customerImport.controller.js";
+import { uploadCustomerExcel } from "../middlewares/customerExcel.middleware.js";
 
 router.get("/", requirePermission("customers_view"), controller.list);
+
+router.get("/import-template", requirePermission("customers_create"), importController.downloadTemplate);
+router.post("/import-excel", requirePermission("customers_create"), uploadCustomerExcel, importController.importExcel);
 
 router.get(
   "/:customerId",

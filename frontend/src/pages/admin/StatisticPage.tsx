@@ -17,6 +17,14 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
+const productChartColors = [
+  "#0EA5E9",
+  "#F59E0B",
+  "#10B981",
+  "#8B5CF6",
+  "#F43F5E",
+];
+
 const StatisticPage = () => {
   const [periodMode, setPeriodMode] = useState<"month" | "quarter" | "year">(
     "quarter",
@@ -46,9 +54,15 @@ const StatisticPage = () => {
   const selectedProduct = currentProductStats?.products.find(
     (item) => item.productId === selectedProductId,
   );
-  const chartProducts = selectedProduct
-    ? [selectedProduct]
-    : currentProductStats?.products || [];
+  const chartProducts = (currentProductStats?.products || [])
+    .map((item, index) => ({
+      ...item,
+      color: productChartColors[index % productChartColors.length],
+    }))
+    .filter(
+      (item) =>
+        !selectedProduct || item.productId === selectedProduct.productId,
+    );
   const productChartTitle =
     selectedProduct?.productName || "Tất cả sản phẩm trong Top 5";
   const productChartQuantity = chartProducts.reduce(
@@ -62,9 +76,11 @@ const StatisticPage = () => {
   const productChartData =
     currentProductStats?.periods.map((period) => ({
       period,
-      quantity: chartProducts.reduce(
-        (sum, item) => sum + (item.periods[period]?.quantity || 0),
-        0,
+      quantities: Object.fromEntries(
+        chartProducts.map((item) => [
+          item.productId,
+          item.periods[period]?.quantity || 0,
+        ]),
       ),
     })) || [];
   const productModeLabel =
@@ -662,9 +678,9 @@ const StatisticPage = () => {
             {/* 2. SECTION: THỐNG KÊ SẢN PHẨM THEO THÁNG / QUÝ / NĂM */}
             <section
               aria-labelledby="product-statistics-title"
-              className="scroll-mt-20 grid grid-cols-1 xl:grid-cols-5 gap-6"
+              className="scroll-mt-20 grid grid-cols-1 xl:grid-cols-15 gap-6"
             >
-              <div className="min-w-0 xl:col-span-3 bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6">
+              <div className="min-w-0 xl:col-span-8 bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6">
                 <div className="flex flex-col gap-4 mb-5">
                   <div>
                     <h2
@@ -879,7 +895,7 @@ const StatisticPage = () => {
               </div>
 
               <div
-                className="min-w-0 xl:col-span-2 bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6"
+                className="min-w-0 xl:col-span-7 bg-white rounded-xl shadow-sm border border-gray-100 p-4 sm:p-6"
                 aria-busy={productsLoading}
               >
                 <h2 className="text-lg font-bold text-gray-900">
@@ -920,68 +936,110 @@ const StatisticPage = () => {
                         </p>
                       </div>
                     </div>
-                    <div
-                      className="h-72 w-full"
-                      role="img"
-                      aria-label={`Số lượng ${productChartTitle} bán theo ${productModeLabel}, ${productRangeLabel}`}
-                    >
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart
-                          data={productChartData}
-                          margin={{ top: 16, right: 8, left: 0, bottom: 8 }}
-                          accessibilityLayer
-                        >
-                          <CartesianGrid
-                            strokeDasharray="3 3"
-                            vertical={false}
-                            stroke="#f1f5f9"
-                          />
-                          <XAxis
-                            dataKey="period"
-                            axisLine={false}
-                            tickLine={false}
-                            tick={{ fill: "#475569", fontSize: 11 }}
-                            minTickGap={8}
-                          />
-                          <YAxis
-                            allowDecimals={false}
-                            domain={[0, "auto"]}
-                            axisLine={false}
-                            tickLine={false}
-                            width={45}
-                            tick={{ fill: "#475569", fontSize: 11 }}
-                          />
-                          <Tooltip
-                            cursor={{ fill: "#f0f9ff" }}
-                            formatter={(value) => [
-                              `${Number(value).toLocaleString("vi-VN")} sản phẩm`,
-                              "Đã bán",
-                            ]}
-                            labelFormatter={(label) =>
-                              `${label} • ${productRangeLabel}`
-                            }
-                            contentStyle={{
-                              borderRadius: 12,
-                              border: "1px solid #e2e8f0",
-                              fontSize: 12,
-                            }}
-                          />
-                          <Bar
-                            dataKey="quantity"
-                            name="Đã bán"
-                            fill="#0EA5E9"
-                            radius={[4, 4, 0, 0]}
-                            maxBarSize={48}
-                            isAnimationActive={false}
-                          />
-                        </BarChart>
-                      </ResponsiveContainer>
+                    <div className="overflow-x-auto">
+                      <div
+                        className="h-72 w-full"
+                        style={{
+                          minWidth: Math.max(
+                            320,
+                            productChartData.length *
+                              chartProducts.length *
+                              22 +
+                              60,
+                          ),
+                        }}
+                        role="img"
+                        aria-label={`Số lượng bán theo ${productModeLabel} của ${productChartTitle}, ${productRangeLabel}`}
+                      >
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={productChartData}
+                            margin={{ top: 16, right: 8, left: 0, bottom: 8 }}
+                            barGap={3}
+                            barCategoryGap="20%"
+                            accessibilityLayer
+                          >
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              vertical={false}
+                              stroke="#f1f5f9"
+                            />
+                            <XAxis
+                              dataKey="period"
+                              axisLine={false}
+                              tickLine={false}
+                              tick={{ fill: "#475569", fontSize: 11 }}
+                              minTickGap={8}
+                            />
+                            <YAxis
+                              allowDecimals={false}
+                              domain={[0, "auto"]}
+                              axisLine={false}
+                              tickLine={false}
+                              width={45}
+                              tick={{ fill: "#475569", fontSize: 11 }}
+                            />
+                            <Tooltip
+                              cursor={{ fill: "#f0f9ff" }}
+                              formatter={(value, name) => [
+                                `${Number(value).toLocaleString("vi-VN")} sản phẩm`,
+                                name,
+                              ]}
+                              labelFormatter={(label) =>
+                                `${label} • ${productRangeLabel}`
+                              }
+                              contentStyle={{
+                                borderRadius: 12,
+                                border: "1px solid #e2e8f0",
+                                fontSize: 12,
+                              }}
+                            />
+                            {chartProducts.map((item) => (
+                              <Bar
+                                key={item.productId}
+                                dataKey={`quantities.${item.productId}`}
+                                name={item.productName}
+                                fill={item.color}
+                                radius={[4, 4, 0, 0]}
+                                maxBarSize={48}
+                                isAnimationActive={false}
+                              />
+                            ))}
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
                     </div>
+                    <ul
+                      aria-label="Chú giải sản phẩm"
+                      className="flex flex-wrap justify-center gap-x-4 gap-y-2 mt-4"
+                    >
+                      {chartProducts.map((item) => (
+                        <li
+                          key={item.productId}
+                          className="flex items-center gap-2 text-xs font-semibold text-gray-700"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="size-3 shrink-0 rounded-sm"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          {item.productName}
+                        </li>
+                      ))}
+                    </ul>
                     <dl className="sr-only">
                       {productChartData.map((item) => (
                         <div key={item.period}>
                           <dt>{item.period}</dt>
-                          <dd>{item.quantity} sản phẩm</dd>
+                          {chartProducts.map((product) => (
+                            <dd key={product.productId}>
+                              {product.productName}:{" "}
+                              {item.quantities[
+                                product.productId
+                              ].toLocaleString("vi-VN")}{" "}
+                              sản phẩm
+                            </dd>
+                          ))}
                         </div>
                       ))}
                     </dl>

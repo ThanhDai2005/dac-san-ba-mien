@@ -220,25 +220,15 @@ const formatProduct = (p, productStats = {}) => {
   Đánh giá: ${rating}/5 (${reviews} lượt)${popularityLine}`;
 };
 
-const formatPromotion = (promo) => {
-  const discountText =
-    promo.discountType === "percentage"
-      ? `Giảm ${promo.discountValue}%${
-          promo.maxDiscountAmount
-            ? ` (tối đa ${promo.maxDiscountAmount.toLocaleString("vi-VN")}đ)`
-            : ""
-        }`
-      : `Giảm ${promo.discountValue.toLocaleString("vi-VN")}đ`;
-
-  const minOrderText =
-    promo.minOrderValue > 0
-      ? ` cho đơn từ ${promo.minOrderValue.toLocaleString("vi-VN")}đ`
-      : "";
-
-  return `- Mã **${promo.code}**: ${discountText}${minOrderText} — ${
-    promo.description || promo.title
-  }`;
-};
+const formatPromotion = (promo) =>
+  "- Chương trình **" +
+  promo.title +
+  "** (" +
+  promo.code +
+  "): " +
+  (promo.description ||
+    "Ưu đãi sản phẩm, bậc hóa đơn hoặc voucher theo cấu hình chương trình") +
+  ". Xem điều kiện tại thanh toán; voucher chỉ dành cho khách được phát.";
 
 /**
  * Lấy context thực đơn + khuyến mãi từ database để train AI (có cache 5 phút)
@@ -266,14 +256,8 @@ export const getMenuContext = async () => {
         status: "active",
         startDate: { $lte: nowDate },
         endDate: { $gte: nowDate },
-        $or: [
-          { usageLimit: null },
-          { $expr: { $lt: ["$usedCount", "$usageLimit"] } },
-        ],
       })
-        .select(
-          "title code description discountType discountValue minOrderValue maxDiscountAmount",
-        )
+        .select("title code description")
         .lean(),
     ]);
 

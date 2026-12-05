@@ -1,5 +1,20 @@
 import mongoose from "mongoose";
 
+// Cấu hình voucher dùng chung trong chương trình.
+const voucherConfigSchema = new mongoose.Schema(
+  {
+    discountType: {
+      type: String,
+      enum: ["percentage", "fixed"],
+      required: true,
+    },
+    discountValue: { type: Number, required: true, min: 0 },
+    maxDiscountAmount: { type: Number, default: null, min: 0 },
+    minOrderValue: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false },
+);
+
 const promotionSchema = new mongoose.Schema(
   {
     title: {
@@ -14,33 +29,10 @@ const promotionSchema = new mongoose.Schema(
       uppercase: true,
       trim: true,
     },
-    discountType: {
-      type: String,
-      enum: ["percentage", "fixed"],
-      required: true,
-    },
-    discountValue: {
-      type: Number,
-      required: true,
-      min: 0,
-    },
-    maxDiscountAmount: {
-      type: Number,
+    description: { type: String, trim: true, default: "" },
+    voucherConfig: {
+      type: voucherConfigSchema,
       default: null,
-    },
-    usageLimit: {
-      type: Number,
-      default: null,
-    },
-    usedCount: {
-      type: Number,
-      default: 0,
-      min: 0,
-    },
-    customersUsed: {
-      type: [mongoose.Schema.Types.ObjectId],
-      ref: "Customer",
-      default: [],
     },
     startDate: {
       type: Date,

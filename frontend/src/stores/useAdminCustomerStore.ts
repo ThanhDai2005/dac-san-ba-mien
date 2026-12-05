@@ -8,6 +8,45 @@ export const useAdminCustomerStore = create<AdminCustomerStore>((set) => ({
   currentCustomer: null,
   totalPages: 1,
   loading: false,
+  importing: false,
+
+  downloadImportTemplate: async () => {
+    let url: string | undefined;
+    try {
+      const blob = await adminCustomerService.downloadImportTemplate();
+      url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Mau_Nhap_Khach_Hang.xlsx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      console.error("Lỗi khi tải mẫu nhập khách hàng:", error);
+      toast.error("Không thể tải file mẫu khách hàng");
+      throw error;
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+  },
+
+  importCustomers: async (file, mode) => {
+    try {
+      set({ importing: true });
+      const response = await adminCustomerService.importExcel(file, mode);
+      if (mode === "import") {
+        if (response.data.created > 0) toast.success(response.message);
+        else toast.warning(response.message);
+      }
+      return response.data;
+    } catch (error) {
+      console.error("Lỗi khi nhập Excel khách hàng:", error);
+      toast.error("Không thể đọc file khách hàng");
+      throw error;
+    } finally {
+      set({ importing: false });
+    }
+  },
 
   fetchCustomers: async (keyword = "", status = "", page = 1, limit = 10) => {
     try {

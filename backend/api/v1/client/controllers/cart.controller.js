@@ -29,6 +29,18 @@ export const getCart = async (req, res) => {
       await cart.save();
     }
 
+    for (const item of cart.items) {
+      if (
+        item.productId &&
+        !item.productId.deleted &&
+        item.productId.status === "active"
+      ) {
+        item.price = await getEffectivePrice(
+          item.productId._id,
+          item.productId.price,
+        );
+      }
+    }
     res.status(200).json({
       cart: cart,
     });

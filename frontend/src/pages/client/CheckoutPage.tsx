@@ -8,6 +8,8 @@ import { useOrderStore } from "@/stores/useOrderStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePromotionStore } from "@/stores/usePromotionStore";
 import { toast } from "sonner";
+import CheckoutPromotions from "@/components/client/CheckoutPromotions";
+import { promotionError } from "@/lib/adminPromotion";
 
 const checkoutSchema = z.object({
   recipient: z.string().min(2, "Tên người nhận phải có ít nhất 2 ký tự"),
@@ -28,8 +30,9 @@ const CheckoutPage = () => {
   const {
     appliedPromotion,
     clearPromotion,
-    getAvailablePromotions,
-    availablePromotions,
+    syncCheckoutPromotions,
+    discountResult,
+    loading: promotionLoading,
   } = usePromotionStore();
   const [submitting, setSubmitting] = useState(false);
 
@@ -57,44 +60,6 @@ const CheckoutPage = () => {
     }
   }, [user, setValue, getCart, navigate]);
 
-  // Fetch available promotions khi vào CheckoutPage
-  useEffect(() => {
-    if (appliedPromotion) {
-      getAvailablePromotions();
-    }
-  }, [appliedPromotion, getAvailablePromotions]);
-
-  // Validate appliedPromotion khi availablePromotions thay đổi
-  useEffect(() => {
-    if (!appliedPromotion || !availablePromotions) return;
-
-    const allAvailable = [
-      ...(availablePromotions.orderPromotions || []),
-      ...(availablePromotions.customerVouchers || []),
-    ];
-
-    let stillValid = false;
-
-    if (appliedPromotion.type === "orderPromotion") {
-      stillValid = allAvailable.some(
-        (p) =>
-          p.type === "orderPromotion" &&
-          p.orderPromotionId === appliedPromotion.orderPromotionId,
-      );
-    } else if (appliedPromotion.type === "customerVoucher") {
-      stillValid = allAvailable.some(
-        (p) =>
-          p.type === "customerVoucher" &&
-          p.voucherId === appliedPromotion.customerVoucherId,
-      );
-    }
-
-    if (!stillValid) {
-      clearPromotion();
-      toast.info("Mã khuyến mãi đã ngưng áp dụng hoặc không còn hợp lệ");
-    }
-  }, [availablePromotions, appliedPromotion, clearPromotion]);
-
   const calculateSubtotal = () => {
     if (!cart?.items) return 0;
     return cart.items.reduce((sum, item) => {
@@ -104,7 +69,7 @@ const CheckoutPage = () => {
 
   const subtotal = calculateSubtotal();
   const shippingFee = subtotal > 0 ? 30000 : 0;
-  const discount = appliedPromotion?.discountAmount || 0;
+  const discount = appliedPromotion && discountResult?.orderValue === subtotal ? discountResult.discountAmount : 0;
   const total = subtotal + shippingFee - discount;
 
   const onSubmit = async (data: CheckoutForm) => {
@@ -115,6 +80,8 @@ const CheckoutPage = () => {
 
     try {
       setSubmitting(true);
+      await syncCheckoutPromotions(subtotal);
+      const selectedPromotion = usePromotionStore.getState().appliedPromotion;
       const orderData = {
         items: cart.items.map((item) => ({
           productId: item.productId._id,
@@ -126,8 +93,8 @@ const CheckoutPage = () => {
           address: data.address,
         },
         paymentMethod: data.paymentMethod,
-        orderPromotionId: appliedPromotion?.orderPromotionId,
-        customerVoucherId: appliedPromotion?.customerVoucherId,
+        orderPromotionId: selectedPromotion?.orderPromotionId,
+        customerVoucherId: selectedPromotion?.customerVoucherId,
       };
 
       const order = await createOrder(orderData);
@@ -157,8 +124,8 @@ const CheckoutPage = () => {
       clearPromotion();
       toast.success("Đặt hàng thành công!");
       navigate(`/orders/${order._id}`);
-    } catch (error: any) {
-      toast.error(error.response?.data?.message || "Lỗi khi đặt hàng");
+    } catch (error) {
+      toast.error(promotionError(error));
     } finally {
       setSubmitting(false);
     }
@@ -343,6 +310,7 @@ const CheckoutPage = () => {
                 ))}
               </div>
 
+              <CheckoutPromotions subtotal={subtotal} />
               {/* Totals */}
               <div className="border-t border-gray-100 pt-4 space-y-3">
                 <div className="flex justify-between text-gray-600 text-sm">
@@ -377,7 +345,7 @@ const CheckoutPage = () => {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || promotionLoading}
                 className="w-full mt-8 bg-[#b51c00] text-white py-3.5 rounded-xl font-bold hover:bg-[#8e1400] transition shadow-md shadow-red-100 active:scale-[0.98] disabled:opacity-70 disabled:cursor-not-allowed flex justify-center items-center gap-2"
               >
                 {submitting ? (

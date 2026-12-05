@@ -46,6 +46,23 @@ export const NavMain = ({
           );
           const hasChildren = item.items && item.items.length > 0;
 
+          if (!hasChildren)
+            return (
+              <SidebarMenuItem key={item.title}>
+                <SidebarMenuButton
+                  asChild
+                  isActive={location.pathname === item.url}
+                  tooltip={item.title}
+                  className="cursor-pointer"
+                >
+                  <Link to={item.url}>
+                    <item.icon />
+                    <span>{item.title}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+
           return (
             <Collapsible
               key={item.title}

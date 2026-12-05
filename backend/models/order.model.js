@@ -13,6 +13,8 @@ const orderItemSchema = new mongoose.Schema(
       min: 1,
     },
     price: { type: Number, required: true },
+    originalPrice: { type: Number },
+    productPromotionId: { type: mongoose.Schema.Types.ObjectId, ref: "ProductPromotion", default: null },
   },
   { _id: false },
 );
@@ -57,6 +59,12 @@ const orderSchema = new mongoose.Schema(
       default: null,
     },
     discountAmount: { type: Number, default: 0 },
+    promotionSnapshot: {
+      orderDiscount: Number,
+      voucherDiscount: Number,
+      orderCode: String,
+      voucherCode: String,
+    },
     totalAmount: { type: Number, required: true, min: 0 },
     hasReviewed: { type: Boolean, default: false },
     updatedBy: {

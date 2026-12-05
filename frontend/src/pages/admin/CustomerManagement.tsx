@@ -7,6 +7,7 @@ import { useAdminAuthStore } from "@/stores/useAdminAuthStore";
 import AdminHeader from "@/components/admin/AdminHeader";
 import AdminPagination from "@/components/admin/AdminPagination";
 import NoPermissionScreen from "@/components/admin/NoPermissionScreen";
+import CustomerImportDialog from "@/components/admin/CustomerImportDialog";
 import { hasPermission } from "@/lib/permissions";
 import {
   confirmDelete,
@@ -280,6 +281,14 @@ const CustomerManagement = () => {
 
             {/* Right: Actions */}
             <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
+              {canCreate && (
+                <CustomerImportDialog onImported={async () => {
+                  setSelectedItems([]);
+                  setLocalKeyword("");
+                  updateURL({ keyword: "", status: "all", page: "1" });
+                  await fetchCustomers("", "", 1, limit);
+                }} />
+              )}
               {canEdit && hasInactiveSelected && (
                 <button
                   onClick={() => handleBulkAction("active")}

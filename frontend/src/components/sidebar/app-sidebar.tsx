@@ -6,7 +6,6 @@ import {
   MessageSquare,
   ShieldCheck,
   ShoppingCart,
-  Star,
   Tag,
   Users,
   Utensils,
@@ -87,30 +86,10 @@ const data = {
     },
     {
       title: "Quản Lý Khuyến Mãi",
-      url: "#",
+      url: "/admin/promotions",
       icon: Tag,
-      permission: [
-        "product_promotions_view",
-        "order_promotions_view",
-        "customer_vouchers_view",
-      ],
-      items: [
-        {
-          title: "Khuyến mãi sản phẩm",
-          url: "/admin/product-promotions",
-          permission: "product_promotions_view",
-        },
-        {
-          title: "Khuyến mãi đơn hàng",
-          url: "/admin/order-promotions",
-          permission: "order_promotions_view",
-        },
-        {
-          title: "Voucher khách hàng",
-          url: "/admin/customer-vouchers",
-          permission: "customer_vouchers_view",
-        },
-      ],
+      permission: "promotions_view",
+      items: [],
     },
     {
       title: "Quản Lý Tài Khoản",
@@ -132,16 +111,10 @@ const data = {
     },
     {
       title: "Quản Lý Đơn Hàng",
-      url: "#",
+      url: "/admin/orders",
       icon: ShoppingCart,
       permission: "orders_view",
-      items: [
-        {
-          title: "Danh sách đơn hàng",
-          url: "/admin/orders",
-          permission: "orders_view",
-        },
-      ],
+      items: [],
     },
     {
       title: "Phân Quyền & Vai Trò",
@@ -181,16 +154,10 @@ const data = {
     },
     {
       title: "Thống kê",
-      url: "#",
+      url: "/admin/statistics",
       icon: BarChart3,
       permission: ["statistics_view"],
-      items: [
-        {
-          title: "Thống kê",
-          url: "/admin/statistics",
-          permission: "statistics_view",
-        },
-      ],
+      items: [],
     },
   ],
 };
@@ -207,7 +174,11 @@ export const AppSidebar = ({
       ...group,
       items: group.items.filter((item) => hasPermission(user, item.permission)),
     }))
-    .filter((group) => group.items.length > 0);
+    .filter(
+      (group) =>
+        group.items.length > 0 ||
+        (group.url !== "#" && hasPermission(user, group.permission)),
+    );
 
   const showDashboard = isSuperAdmin(user?.roleId?.title);
 

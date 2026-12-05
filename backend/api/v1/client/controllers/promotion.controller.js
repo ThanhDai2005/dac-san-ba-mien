@@ -2,204 +2,151 @@ import OrderPromotion from "../../../../models/orderPromotion.model.js";
 import CustomerVoucher from "../../../../models/customerVoucher.model.js";
 import Customer from "../../../../models/customer.model.js";
 import Promotion from "../../../../models/promotion.model.js";
+import { discountFor } from "../../../../helpers/productPromotion.js";
 import logger from "../../../../config/logger.js";
 
-// [GET] /api/v1/promotion/collectible
-export const getCollectibleVouchers = async (req, res) => {
-  try {
-    const now = new Date();
-
-    const allActivePromos = await Promotion.find({
+const activeFilter = () => ({
+  deleted: false,
+  status: "active",
+  startDate: { $lte: new Date() },
+  endDate: { $gte: new Date() },
+});
+const active = (parent) =>
+  parent &&
+  !parent.deleted &&
+  parent.status === "active" &&
+  parent.startDate <= new Date() &&
+  parent.endDate >= new Date();
+// Dùng chung cho xem trước và checkout để hai nơi tính cùng một mức giảm.
+export const resolveCheckoutPromotions = async ({
+  customerId,
+  orderValue,
+  orderPromotionId,
+  customerVoucherId,
+}) => {
+  let orderRule = null,
+    voucher = null,
+    orderDiscount = 0,
+    voucherDiscount = 0;
+  if (orderPromotionId) {
+    orderRule = await OrderPromotion.findOne({
+      _id: orderPromotionId,
       deleted: false,
-      status: "active",
-      startDate: { $lte: now },
-      endDate: { $gte: now },
-    }).lean();
-
-    // Lấy các promotionId đã là OrderPromotion (loại trừ)
-    const orderPromoIds = await OrderPromotion.distinct("promotionId");
-
-    // Lọc ra các promotion không phải OrderPromotion => là loại CustomerVoucher collectible
-    const collectiblePromos = allActivePromos.filter(
-      (p) => !orderPromoIds.some((id) => id.toString() === p._id.toString()),
-    );
-
-    let myVoucherPromotionIds = [];
-
-    const customer = await Customer.findOne({ userId: req.user._id });
-
-    if (customer) {
-      const myVouchers = await CustomerVoucher.find({
-        customerId: customer._id,
-      }).select("promotionId");
-      myVoucherPromotionIds = myVouchers.map((v) => v.promotionId.toString());
-    }
-
-    const result = collectiblePromos.map((p) => ({
-      promotion: p,
-      isCollected: myVoucherPromotionIds.includes(p._id.toString()),
-    }));
-
-    res.status(200).json({
-      message: "Lấy danh sách voucher có thể thu thập thành công",
-      data: result,
-    });
-  } catch (error) {
-    logger.logError("Lỗi khi gọi getCollectibleVouchers", error, {
-      userId: req.user?._id,
-      endpoint: req.originalUrl,
-    });
-    res.status(500).json({ message: "Lỗi hệ thống" });
-  }
-};
-
-// [POST] /api/v1/promotion/collect/:promotionId
-export const collectVoucher = async (req, res) => {
-  try {
-    const { promotionId } = req.params;
-    const now = new Date();
-
-    const customer = await Customer.findOne({ userId: req.user._id });
-    if (!customer) {
-      return res
-        .status(400)
-        .json({ message: "Không tìm thấy thông tin khách hàng" });
-    }
-
-    const promotion = await Promotion.findOne({
-      _id: promotionId,
-      deleted: false,
-      status: "active",
-      startDate: { $lte: now },
-      endDate: { $gte: now },
-    });
-
-    if (!promotion) {
-      return res
-        .status(404)
-        .json({ message: "Khuyến mãi không tồn tại hoặc đã hết hạn" });
-    }
-
-    // Kiểm tra không phải OrderPromotion
-    const isOrderPromo = await OrderPromotion.exists({ promotionId });
-    if (isOrderPromo) {
-      return res
-        .status(400)
-        .json({ message: "Khuyến mãi này không thể thu thập" });
-    }
-
-    // Kiểm tra đã thu thập chưa (unique index sẽ bắt, nhưng check trước để có thông báo rõ hơn)
-    const existing = await CustomerVoucher.findOne({
-      promotionId,
-      customerId: customer._id,
-    });
-    if (existing) {
-      return res.status(409).json({ message: "Bạn đã lưu voucher này rồi" });
-    }
-
-    // Kiểm tra usage limit toàn hệ thống
+    })
+      .populate({ path: "promotionId" })
+      .lean();
+    if (!orderRule || !active(orderRule.promotionId))
+      return { status: 409, message: "Ưu đãi hóa đơn đã ngưng hoặc hết hạn" };
     if (
-      promotion.usageLimit != null &&
-      promotion.usedCount >= promotion.usageLimit
-    ) {
-      return res.status(409).json({ message: "Voucher đã hết lượt phát" });
-    }
-
-    await CustomerVoucher.create({
-      promotionId,
-      customerId: customer._id,
-    });
-
-    res.status(201).json({ message: "Thu thập voucher thành công" });
-  } catch (error) {
-    logger.logError("Lỗi khi gọi collectVoucher", error, {
-      userId: req.user?._id,
-      promotionId: req.params.promotionId,
-      endpoint: req.originalUrl,
-    });
-    res.status(500).json({ message: "Lỗi hệ thống" });
+      orderRule.usageLimit != null &&
+      orderRule.usedCount >= orderRule.usageLimit
+    )
+      return { status: 409, message: "Bậc hóa đơn đã hết lượt dùng" };
+    if (orderValue < orderRule.minOrderValue)
+      return {
+        status: 400,
+        message: `Ưu đãi hóa đơn yêu cầu tiền hàng tối thiểu ${orderRule.minOrderValue.toLocaleString("vi-VN")}đ (không gồm phí vận chuyển). Cần mua thêm ${(orderRule.minOrderValue - orderValue).toLocaleString("vi-VN")}đ để áp dụng.`,
+      };
+    if (
+      orderRule.maxOrderValue != null &&
+      orderValue >= orderRule.maxOrderValue
+    )
+      return {
+        status: 400,
+        message: `Ưu đãi hóa đơn chỉ áp dụng cho tiền hàng từ ${orderRule.minOrderValue.toLocaleString("vi-VN")}đ đến dưới ${orderRule.maxOrderValue.toLocaleString("vi-VN")}đ (không gồm phí vận chuyển).`,
+      };
+    orderDiscount = discountFor(
+      orderValue,
+      orderRule.discountType ? orderRule : orderRule.promotionId,
+    );
   }
+  if (customerVoucherId) {
+    voucher = await CustomerVoucher.findOne({
+      _id: customerVoucherId,
+      customerId,
+      isUsed: false,
+      deleted: false,
+    })
+      .populate({ path: "promotionId" })
+      .lean();
+    if (
+      !voucher ||
+      !active(voucher.promotionId) ||
+      !voucher.promotionId.voucherConfig
+    )
+      return {
+        status: 409,
+        message:
+          "Voucher không thuộc khách hàng, đã dùng hoặc không còn hiệu lực",
+      };
+    const config = voucher.promotionId.voucherConfig;
+    const voucherBase = orderValue - orderDiscount;
+    if (voucherBase < config.minOrderValue)
+      return {
+        status: 400,
+        message: `Voucher yêu cầu tiền hàng sau giảm hóa đơn tối thiểu ${config.minOrderValue.toLocaleString("vi-VN")}đ (không gồm phí vận chuyển). Cần thêm ${(config.minOrderValue - voucherBase).toLocaleString("vi-VN")}đ tiền hàng sau giảm hóa đơn để áp dụng.`,
+      };
+    voucherDiscount = discountFor(voucherBase, config);
+  }
+  return {
+    orderRule,
+    voucher,
+    orderDiscount,
+    voucherDiscount,
+    discountAmount: orderDiscount + voucherDiscount,
+  };
 };
 
 // [GET] /api/v1/promotion/available
 export const getAvailablePromotions = async (req, res) => {
   try {
     const customer = await Customer.findOne({ userId: req.user._id });
-    if (!customer) {
-      return res.status(400).json({
-        message: "Không tìm thấy thông tin khách hàng",
-      });
-    }
-
-    const now = new Date();
-
-    // 1. Lấy OrderPromotions active + chưa dùng
-    const orderPromotions = await OrderPromotion.find({})
-      .populate({
-        path: "promotionId",
-        match: {
-          deleted: false,
-          status: "active",
-          startDate: { $lte: now },
-          endDate: { $gte: now },
-        },
+    if (!customer)
+      return res.status(400).json({ message: "Không tìm thấy khách hàng" });
+    const [orders, vouchers] = await Promise.all([
+      OrderPromotion.find({ deleted: false })
+        .populate({ path: "promotionId", match: activeFilter() })
+        .sort({ minOrderValue: 1 })
+        .lean(),
+      CustomerVoucher.find({
+        customerId: customer._id,
+        isUsed: false,
+        deleted: false,
       })
-      .lean();
-
-    const validOrderPromotions = orderPromotions
-      .filter((op) => op.promotionId !== null)
-      .filter((op) => {
-        const promo = op.promotionId;
-        // Chưa dùng
-        if (
-          promo.customersUsed.some(
-            (cid) => cid.toString() === customer._id.toString(),
-          )
-        ) {
-          return false;
-        }
-        // Chưa hết lượt
-        if (promo.usageLimit != null && promo.usedCount >= promo.usageLimit) {
-          return false;
-        }
-        return true;
-      })
-      .map((op) => ({
-        type: "orderPromotion",
-        orderPromotionId: op._id,
-        promotion: op.promotionId,
-        minOrderValue: op.minOrderValue,
-      }));
-
-    // 2. Lấy CustomerVouchers chưa dùng
-    const customerVouchers = await CustomerVoucher.find({
-      customerId: customer._id,
-      isUsed: false,
-    })
-      .populate({
-        path: "promotionId",
-        match: {
-          deleted: false,
-          status: "active",
-          startDate: { $lte: now },
-          endDate: { $gte: now },
-        },
-      })
-      .lean();
-
-    const validVouchers = customerVouchers
-      .filter((v) => v.promotionId !== null)
-      .map((v) => ({
-        type: "customerVoucher",
-        voucherId: v._id,
-        promotion: v.promotionId,
-      }));
-
+        .populate({ path: "promotionId", match: activeFilter() })
+        .lean(),
+    ]);
     res.status(200).json({
-      message: "Lấy danh sách khuyến mãi khả dụng thành công",
+      message: "Lấy ưu đãi khả dụng thành công",
       data: {
-        orderPromotions: validOrderPromotions,
-        customerVouchers: validVouchers,
+        orderPromotions: orders
+          .filter(
+            (o) =>
+              o.promotionId &&
+              (o.usageLimit == null || o.usedCount < o.usageLimit),
+          )
+          .map((o) => ({
+            type: "orderPromotion",
+            orderPromotionId: o._id,
+            minOrderValue: o.minOrderValue,
+            maxOrderValue: o.maxOrderValue,
+            promotion: {
+              ...o.promotionId,
+              discountType: o.discountType ?? o.promotionId.discountType,
+              discountValue: o.discountValue ?? o.promotionId.discountValue,
+              maxDiscountAmount: o.maxDiscountAmount,
+              usageLimit: o.usageLimit,
+              usedCount: o.usedCount,
+            },
+          })),
+        customerVouchers: vouchers
+          .filter((v) => v.promotionId?.voucherConfig)
+          .map((v) => ({
+            type: "customerVoucher",
+            voucherId: v._id,
+            minOrderValue: v.promotionId.voucherConfig.minOrderValue,
+            promotion: { ...v.promotionId, ...v.promotionId.voucherConfig },
+          })),
       },
     });
   } catch (error) {
@@ -207,7 +154,9 @@ export const getAvailablePromotions = async (req, res) => {
       userId: req.user?._id,
       endpoint: req.originalUrl,
     });
-    res.status(500).json({ message: "Lỗi hệ thống" });
+    res.status(500).json({
+      message: "Lỗi hệ thống",
+    });
   }
 };
 
@@ -215,139 +164,40 @@ export const getAvailablePromotions = async (req, res) => {
 export const calculateDiscount = async (req, res) => {
   try {
     const { orderValue, orderPromotionId, customerVoucherId } = req.body;
-
-    if (!orderValue || orderValue <= 0) {
+    if (
+      typeof orderValue !== "number" ||
+      !Number.isFinite(orderValue) ||
+      orderValue <= 0
+    )
       return res.status(400).json({ message: "Giá trị đơn hàng không hợp lệ" });
-    }
-
     const customer = await Customer.findOne({ userId: req.user._id });
-    if (!customer) {
-      return res
-        .status(400)
-        .json({ message: "Không tìm thấy thông tin khách hàng" });
-    }
-
-    const now = new Date();
-    let discountAmount = 0;
-    let appliedPromo = null;
-
-    if (orderPromotionId) {
-      const orderPromo = await OrderPromotion.findOne({
-        _id: orderPromotionId,
-      }).populate("promotionId");
-      if (!orderPromo || !orderPromo.promotionId) {
-        return res.status(400).json({ message: "OrderPromotion không hợp lệ" });
-      }
-
-      const promo = orderPromo.promotionId;
-      if (
-        promo.deleted ||
-        promo.status !== "active" ||
-        promo.startDate > now ||
-        promo.endDate < now
-      ) {
-        return res.status(400).json({ message: "Khuyến mãi không còn hợp lệ" });
-      }
-
-      if (
-        promo.customersUsed.some(
-          (cid) => cid.toString() === customer._id.toString(),
-        )
-      ) {
-        return res
-          .status(400)
-          .json({ message: "Bạn đã sử dụng khuyến mãi này" });
-      }
-
-      if (promo.usageLimit != null && promo.usedCount >= promo.usageLimit) {
-        return res.status(400).json({ message: "Khuyến mãi đã hết lượt" });
-      }
-
-      if (orderValue < orderPromo.minOrderValue) {
-        return res.status(400).json({
-          message: `Đơn hàng tối thiểu ${orderPromo.minOrderValue.toLocaleString("vi-VN")} VND`,
-        });
-      }
-
-      if (promo.discountType === "percentage") {
-        discountAmount = (orderValue * promo.discountValue) / 100;
-        if (
-          promo.maxDiscountAmount &&
-          discountAmount > promo.maxDiscountAmount
-        ) {
-          discountAmount = promo.maxDiscountAmount;
-        }
-      } else {
-        discountAmount = promo.discountValue;
-      }
-
-      // Giới hạn discount ≤ orderValue (không trừ vào tiền ship)
-      discountAmount = Math.min(discountAmount, orderValue);
-
-      appliedPromo = {
-        type: "orderPromotion",
-        code: promo.code,
-        title: promo.title,
-      };
-    }
-
-    if (customerVoucherId) {
-      const voucher = await CustomerVoucher.findOne({
-        _id: customerVoucherId,
-        customerId: customer._id,
-        isUsed: false,
-      }).populate("promotionId");
-
-      if (!voucher || !voucher.promotionId) {
-        return res.status(400).json({ message: "Voucher không hợp lệ" });
-      }
-
-      const promo = voucher.promotionId;
-      if (
-        promo.deleted ||
-        promo.status !== "active" ||
-        promo.startDate > now ||
-        promo.endDate < now
-      ) {
-        return res.status(400).json({ message: "Voucher không còn hợp lệ" });
-      }
-
-      let voucherDiscount = 0;
-      if (promo.discountType === "percentage") {
-        voucherDiscount = (orderValue * promo.discountValue) / 100;
-        if (
-          promo.maxDiscountAmount &&
-          voucherDiscount > promo.maxDiscountAmount
-        ) {
-          voucherDiscount = promo.maxDiscountAmount;
-        }
-      } else {
-        voucherDiscount = promo.discountValue;
-      }
-
-      // Giới hạn discount ≤ orderValue (không trừ vào tiền ship)
-      voucherDiscount = Math.min(voucherDiscount, orderValue);
-
-      if (voucherDiscount > discountAmount) {
-        discountAmount = voucherDiscount;
-        appliedPromo = {
-          type: "customerVoucher",
-          code: promo.code,
-          title: promo.title,
-        };
-      }
-    }
-
-    discountAmount = Math.round(discountAmount);
-    const finalAmount = Math.max(0, orderValue - discountAmount);
-
+    if (!customer)
+      return res.status(400).json({ message: "Không tìm thấy khách hàng" });
+    const result = await resolveCheckoutPromotions({
+      customerId: customer._id,
+      orderValue,
+      orderPromotionId,
+      customerVoucherId,
+    });
+    if (result.status)
+      return res.status(result.status).json({ message: result.message });
+    const selected =
+      result.voucher?.promotionId || result.orderRule?.promotionId;
     res.status(200).json({
-      message: "Tính toán giảm giá thành công",
+      message: "Tính giảm giá thành công",
       data: {
         orderValue,
-        discountAmount,
-        finalAmount,
-        appliedPromo,
+        discountAmount: result.discountAmount,
+        finalAmount: orderValue - result.discountAmount,
+        orderDiscount: result.orderDiscount,
+        voucherDiscount: result.voucherDiscount,
+        appliedPromo: selected
+          ? {
+              type: result.voucher ? "customerVoucher" : "orderPromotion",
+              code: selected.code,
+              title: selected.title,
+            }
+          : null,
       },
     });
   } catch (error) {
@@ -355,6 +205,78 @@ export const calculateDiscount = async (req, res) => {
       userId: req.user?._id,
       endpoint: req.originalUrl,
     });
-    res.status(500).json({ message: "Lỗi hệ thống" });
+    res.status(500).json({
+      message: "Lỗi hệ thống",
+    });
+  }
+};
+
+// [GET] /api/v1/promotion/collectible
+export const getCollectibleVouchers = async (req, res) => {
+  try {
+    const customer = await Customer.findOne({ userId: req.user._id });
+    if (!customer)
+      return res.status(400).json({ message: "Không tìm thấy khách hàng" });
+    const vouchers = await CustomerVoucher.find({
+      customerId: customer._id,
+      isUsed: false,
+      deleted: false,
+    })
+      .populate({ path: "promotionId", match: activeFilter() })
+      .lean();
+    res.status(200).json({
+      message: "Lấy voucher đã phát thành công",
+      data: vouchers
+        .filter((v) => v.promotionId?.voucherConfig)
+        .map((v) => ({
+          promotion: { ...v.promotionId, ...v.promotionId.voucherConfig },
+          isCollected: true,
+        })),
+    });
+  } catch (error) {
+    logger.logError("Lỗi khi gọi getCollectibleVouchers", error, {
+      userId: req.user?._id,
+      endpoint: req.originalUrl,
+    });
+    res.status(500).json({
+      message: "Lỗi hệ thống",
+    });
+  }
+};
+
+// [POST] /api/v1/promotion/collect/:promotionId
+export const collectVoucher = async (req, res) => {
+  try {
+    const customer = await Customer.findOne({ userId: req.user._id });
+    const parent = await Promotion.findOne({
+      _id: req.params.promotionId,
+      ...activeFilter(),
+      voucherConfig: { $ne: null },
+    });
+    const voucher =
+      customer &&
+      parent &&
+      (await CustomerVoucher.exists({
+        promotionId: parent._id,
+        customerId: customer._id,
+        deleted: false,
+        isUsed: false,
+      }));
+    if (!voucher)
+      return res
+        .status(403)
+        .json({ message: "Voucher chỉ dành cho khách hàng được phát hành" });
+    res.status(200).json({
+      message: "Voucher đã có trong tài khoản của bạn",
+      data: { promotionId: parent._id },
+    });
+  } catch (error) {
+    logger.logError("Lỗi khi gọi collectVoucher", error, {
+      userId: req.user?._id,
+      endpoint: req.originalUrl,
+    });
+    res.status(500).json({
+      message: "Lỗi hệ thống",
+    });
   }
 };

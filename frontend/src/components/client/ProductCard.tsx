@@ -1,3 +1,4 @@
+import { promotionPrice } from "@/lib/adminPromotion";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import type { Product } from "@/types/product";
@@ -28,23 +29,7 @@ const ProductCard = ({ product, onQuickAdd }: ProductCardProps) => {
   };
 
   // Helper tính giá sau giảm
-  const calcDiscountedPrice = (
-    price: number,
-    discountType: "percentage" | "fixed",
-    discountValue: number,
-    maxDiscountAmount: number | null,
-  ): number => {
-    let discount = 0;
-    if (discountType === "percentage") {
-      discount = (price * discountValue) / 100;
-      if (maxDiscountAmount && discount > maxDiscountAmount) {
-        discount = maxDiscountAmount;
-      }
-    } else {
-      discount = discountValue;
-    }
-    return Math.max(0, Math.round(price - discount));
-  };
+  const calcDiscountedPrice = (price: number, discountType: "percentage" | "fixed", discountValue: number, maxDiscountAmount: number | null) => promotionPrice(price, { discountType, discountValue, maxDiscountAmount });
 
   const promo = product.activePromotion;
   const discountedPrice = promo
